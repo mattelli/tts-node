@@ -41,7 +41,9 @@ dist/
 *.bin
 *.pt
 *.ckpt
-models/
+# Only a top-level `models/` (downloaded weights); vendored code has its own
+# `core/models/` package that must be tracked.
+/models/
 
 # Python tooling caches
 .pytest_cache/
