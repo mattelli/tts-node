@@ -74,12 +74,15 @@ class Qwen3TTSCustomVoiceOutput(BaseInvocationOutput):
     bottleneck=Bottleneck.GPU,
 )
 class Qwen3TTSCustomVoiceInvocation(BaseInvocation):
-    """Synthesizes speech with Qwen3-TTS-12Hz-1.7B-CustomVoice.
+    """Synthesizes speech with Qwen3-TTS-12Hz-CustomVoice.
 
     Takes the text to speak, one of the model's nine premium voices, and an
     optional natural-language style instruction, and returns a 24 kHz mono
     waveform. Feed the waveform to "Encode Audio Latents - LTX-2" to condition an
     LTX-2 generation on it.
+
+    The 0.6B checkpoint is the default: it packages the same nine voices as the
+    1.7B and is roughly three times faster.
     """
 
     text: str = InputField(
@@ -101,8 +104,11 @@ class Qwen3TTSCustomVoiceInvocation(BaseInvocation):
         ui_component=UIComponent.Textarea,
     )
     model_path: str = InputField(
-        default="Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
-        description="A Hugging Face repo id or a local directory holding the model.",
+        default="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+        description="A Hugging Face repo id or a local directory holding the model. "
+        "The 0.6B CustomVoice model is the default: it has the same nine voices as the 1.7B "
+        "but is roughly three times faster. Use 'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice' for "
+        "higher quality at a higher cost.",
     )
     model_dir: str = InputField(
         default="",

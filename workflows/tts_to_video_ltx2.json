@@ -922,7 +922,7 @@
             "name": "model_path",
             "label": "Model Path",
             "description": "",
-            "value": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+            "value": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
           },
           "dtype": {
             "name": "dtype",
