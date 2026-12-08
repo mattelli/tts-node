@@ -84,7 +84,7 @@ def default_device() -> str:
 
 def _default_loader(model_path: str, **kwargs: Any) -> Any:
     """Load the vendored ``Qwen3TTSModel``. Imported lazily: it needs the runtime deps."""
-    from vendor.qwen_tts import Qwen3TTSModel
+    from ..vendor.qwen_tts import Qwen3TTSModel
 
     return Qwen3TTSModel.from_pretrained(model_path, **kwargs)
 
