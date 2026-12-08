@@ -28,7 +28,14 @@ Only the compatibility surface was touched; the model logic is upstream's.
 3. **`core/tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py`** — same import
    changes; `Qwen3TTSTokenizerV2Encoder` no longer assigns `upsample` /
    `decoder_transformer`, which became read-only properties on `MimiModel`.
-4. **`cli/` and `__main__.py`** — removed (the Gradio demo is not used).
+4. **`core/__init__.py`** — the 25 Hz tokenizer is imported lazily (PEP 562).
+   Its modeling module needs `torchaudio`, `sox`, `onnxruntime` and `einops`,
+   which the 12 Hz CustomVoice path does not use; importing it eagerly would make
+   those hard requirements of the CustomVoice node.
+5. **`inference/qwen3_tts_tokenizer.py`** — registration of the 25 Hz tokenizer
+   moved into `_register_tokenizers()`, which skips it when its dependencies are
+   not importable. The 12 Hz tokenizer is always registered.
+6. **`cli/` and `__main__.py`** — removed (the Gradio demo is not used).
 
 ## Re-syncing
 

@@ -39,7 +39,11 @@ def _load_compat() -> ModuleType:
 
 # The vendored package needs these at import time. Missing ones mean we are not
 # in the InvokeAI environment, and the import-dependent tests are skipped.
-_RUNTIME_DEPS = ["librosa", "torchaudio", "einops", "sox"]
+#
+# `torchaudio`, `sox` and `einops` are deliberately NOT listed: they belong to
+# the 25 Hz tokenizer (the voice-clone path), which the vendored code imports
+# lazily, so the 12 Hz CustomVoice path must work without them.
+_RUNTIME_DEPS = ["librosa", "soundfile"]
 _missing = [name for name in _RUNTIME_DEPS if importlib.util.find_spec(name) is None]
 
 requires_runtime = pytest.mark.skipif(
@@ -119,6 +123,26 @@ def test_vendored_package_imports() -> None:
 
     assert hasattr(qwen_tts, "Qwen3TTSModel")
     assert hasattr(qwen_tts, "Qwen3TTSTokenizer")
+
+
+@requires_runtime
+def test_the_12hz_path_does_not_need_the_25hz_tokenizer_dependencies() -> None:
+    """The CustomVoice model uses the 12 Hz tokenizer, so importing the package
+    must not require torchaudio / sox / einops -- the 25 Hz tokenizer's
+    dependencies. Those belong to the voice-clone path and are imported lazily."""
+    import importlib
+
+    import vendor.qwen_tts  # noqa: F401  (importing it must already have succeeded)
+
+    # The 12 Hz names are eager; the 25 Hz ones resolve on access.
+    core = importlib.import_module("vendor.qwen_tts.core")
+    assert core.Qwen3TTSTokenizerV2Config is not None
+    assert core.Qwen3TTSTokenizerV2Model is not None
+
+    # `_register_tokenizers` must not raise when the 25 Hz deps are absent.
+    from vendor.qwen_tts.inference.qwen3_tts_tokenizer import _register_tokenizers
+
+    _register_tokenizers()
 
 
 @requires_runtime

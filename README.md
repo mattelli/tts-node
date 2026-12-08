@@ -60,15 +60,41 @@ It is auto-imported into the workflow library when the pack is installed.
 ## Installation
 
 The Custom Node Manager clones this repository but does **not** install its Python
-dependencies. After installing the pack, run the following inside an activated
-InvokeAI environment, from the root of this node pack:
+dependencies. Install them into the InvokeAI environment, from the root of this
+node pack.
+
+InvokeAI's launcher uses a **uv-managed virtual environment**, which has no `pip`
+binary. Target it explicitly:
 
 ```bash
-pip install -r requirements.txt
+VIRTUAL_ENV=/path/to/Invoke/.venv uv pip install -r requirements.txt
 ```
+
+(On a standard install that is usually `~/Invoke/.venv`.) If your InvokeAI runs
+in a pip-based environment instead, activate it and use:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+> **Do not** run a bare `pip install` outside the InvokeAI environment. On
+> Debian/Ubuntu that hits the system Python and fails with
+> `error: externally-managed-environment`, and installing into the wrong
+> environment can break InvokeAI.
+
+`requirements.txt` pins `librosa<1` deliberately: librosa 1.x requires
+numpy>=2.1, while InvokeAI pins `numpy<2.0.0`, so a bare `librosa` would drag
+numpy to 2.x and break InvokeAI.
 
 The Qwen3-TTS weights are downloaded on first use (or point `model_path` at a
 local directory you have already downloaded).
+
+### Optional: voice cloning (25 Hz tokenizer)
+
+The `Base` and `VoiceDesign` models use the 25 Hz tokenizer, which needs
+`torchaudio`, `sox`, `onnxruntime` and `einops`. The `CustomVoice` node does not,
+so those are commented out in `requirements.txt`; uncomment them to enable voice
+cloning.
 
 ## Compatibility
 

@@ -26,12 +26,7 @@ import torch
 from torch.nn.utils.rnn import pad_sequence
 from transformers import AutoConfig, AutoFeatureExtractor, AutoModel
 
-from ..core import (
-    Qwen3TTSTokenizerV1Config,
-    Qwen3TTSTokenizerV1Model,
-    Qwen3TTSTokenizerV2Config,
-    Qwen3TTSTokenizerV2Model,
-)
+from ..core import Qwen3TTSTokenizerV2Config, Qwen3TTSTokenizerV2Model
 
 AudioInput = Union[
     str,  # wav path, or base64 string
@@ -39,6 +34,28 @@ AudioInput = Union[
     List[str],
     List[np.ndarray],
 ]
+
+
+def _register_tokenizers() -> None:
+    """Register the tokenizer configs/models with Transformers' auto classes.
+
+    The 12 Hz tokenizer is what the CustomVoice model uses, so it is always
+    registered. The 25 Hz tokenizer is the voice-clone path (Base / VoiceDesign)
+    and its modeling module needs torchaudio, sox, onnxruntime and einops; it is
+    registered only when those are importable, which keeps them optional for the
+    CustomVoice node.
+    """
+    AutoConfig.register("qwen3_tts_tokenizer_12hz", Qwen3TTSTokenizerV2Config)
+    AutoModel.register(Qwen3TTSTokenizerV2Config, Qwen3TTSTokenizerV2Model)
+
+    try:
+        from ..core import Qwen3TTSTokenizerV1Config, Qwen3TTSTokenizerV1Model
+    except ImportError:
+        # The 25 Hz dependencies are not installed. Only a 25 Hz model needs
+        # them; the 12 Hz path is unaffected.
+        return
+    AutoConfig.register("qwen3_tts_tokenizer_25hz", Qwen3TTSTokenizerV1Config)
+    AutoModel.register(Qwen3TTSTokenizerV1Config, Qwen3TTSTokenizerV1Model)
 
 
 class Qwen3TTSTokenizer:
@@ -78,11 +95,7 @@ class Qwen3TTSTokenizer:
         """
         inst = cls()
 
-        AutoConfig.register("qwen3_tts_tokenizer_25hz", Qwen3TTSTokenizerV1Config)
-        AutoModel.register(Qwen3TTSTokenizerV1Config, Qwen3TTSTokenizerV1Model)
-
-        AutoConfig.register("qwen3_tts_tokenizer_12hz", Qwen3TTSTokenizerV2Config)
-        AutoModel.register(Qwen3TTSTokenizerV2Config, Qwen3TTSTokenizerV2Model)
+        _register_tokenizers()
 
         inst.feature_extractor = AutoFeatureExtractor.from_pretrained(pretrained_model_name_or_path)
         inst.model = AutoModel.from_pretrained(pretrained_model_name_or_path, **kwargs)
