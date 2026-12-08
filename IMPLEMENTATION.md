@@ -3,59 +3,61 @@
 This document is the written plan for the node pack, kept in sync with the work
 as it landed.
 
-> **Status: Tasks 1–9 complete on `main`; Task 10 is a rewrite on a branch.**
-> Tasks 1–9 are implemented and committed. Task 7 fixed the runtime bug a real
-> generation run exposed; Task 8 moved the model storage into InvokeAI's models
-> directory; Task 9 added a `device` input (default `cpu`) so the model stops
-> competing with the generation models for VRAM, which required fixing a second
-> bug that broke CPU generation. **Task 10 replaces the transformers backend with
-> `audiocpp_cli` from [audio.cpp](https://github.com/0xShug0/audio.cpp); it is
-> developed on a branch, not on `main`.** Its open points are settled (Decisions
-> 19–35) and the binary, backend mapping and a real synthesis were **verified on
-> this machine** before implementation. Task 10 has **no written plan** (Decision
-> 28): it is implemented task-by-task, asking before each commit. The verification
-> line under each task is what was actually run. See the "Outcome" section at the
-> end for the final state, the bugs found during implementation, and the known
-> limitations.
+> **Status: Tasks 1–10 complete on `main`.** Tasks 1–9 built the pack on the
+> transformers backend; Task 7 fixed the runtime bug a real generation run
+> exposed, Task 8 moved the model storage into InvokeAI's models directory, and
+> Task 9 added a `device` input (default `cpu`) so the model stops competing with
+> the generation models for VRAM, which required fixing a second bug that broke
+> CPU generation. **Task 10 replaced that whole backend with `audiocpp_cli` from
+> [audio.cpp](https://github.com/0xShug0/audio.cpp)**, which removed the vendored
+> Qwen tree, the `librosa`/`soundfile` dependencies and the two open bugs below
+> along with them. Its decisions are recorded as 19–35 and the binary, backend
+> mapping and a real synthesis were **verified on this machine** before
+> implementation. Task 10 had **no written plan** (Decision 28): it was
+> implemented task-by-task, asking before each commit. The verification line under
+> each task is what was actually run. See the "Outcome" section at the end for the
+> final state, the bugs found during implementation, and the known limitations.
 
-## Open bug: CPU synthesis intermittently returns NaN
+## Closed by Task 10: CPU synthesis intermittently returned NaN
 
-**Status: open, not fixed.** On `main`, CPU synthesis returns all-NaN audio in
-roughly **30% of runs** when a GPU model has been loaded earlier in the same
-process. It reproduces in plain Python (no pytest), so it is a real defect, not a
-test artifact.
+**Status: closed — the backend that had this bug no longer exists.** On the
+transformers backend, CPU synthesis returned all-NaN audio in roughly **30% of
+runs** when a GPU model had been loaded earlier in the same process. It
+reproduced in plain Python (no pytest), so it was a real defect, not a test
+artifact.
 
 ```
 GPU: 103680 samples at 24000 Hz (4.32s), peak 0.715     <- fine
 CPU: array([nan, nan, nan, ...])                        <- all NaN
 ```
 
-What is established:
+What was established:
 
 - CPU-only, repeated in one process: **stable** (6/6 clean).
 - GPU-then-CPU in plain Python: **2/6 NaN** — a real ~30% failure rate.
-- The RoPE `inv_freq` buffers are **uninitialised memory** under
-  `device_map="cpu"`. They are non-finite on every load, with different garbage
+- The RoPE `inv_freq` buffers were **uninitialised memory** under
+  `device_map="cpu"`. They were non-finite on every load, with different garbage
   each time (`[3.4e-19, 0.0, 0.0]`, `[1.2e-16, 0.0, 0.0]`, …).
-- The `_ensure_inv_freq` guard (fixed in Task 9) **does** fire and repair them —
+- The `_ensure_inv_freq` guard (fixed in Task 9) **did** fire and repair them —
   traced and confirmed.
 
-**Leading hypothesis (not confirmed):** the guard tests only for an *all-zero* or
-*non-finite* buffer. When the uninitialised garbage happens to be **finite** but
-wrong, the guard does not fire and the RoPE frequencies are incorrect, which
-propagates to NaN. That would explain the intermittency exactly.
+**Leading hypothesis (never confirmed):** the guard tested only for an *all-zero*
+or *non-finite* buffer. When the uninitialised garbage happened to be **finite**
+but wrong, the guard did not fire and the RoPE frequencies were incorrect, which
+propagated to NaN. That would have explained the intermittency exactly.
 
-**The proper fix** is to stop guessing whether the buffer is valid and recompute
-`inv_freq` unconditionally on first forward, in all three sites. Not done: Task 10
-replaces this backend, but the bug remains live on `main` until then.
+**Resolution:** Task 10 deleted the vendored tree and `utils/qwen_cache.py`, so
+the bug and its leading hypothesis are moot. The CPU path now goes through
+`audiocpp_cli`, which has no such buffer.
 
-The CPU real-generation test is marked `xfail` to record this honestly rather
-than leave a flaky test.
+The CPU real-generation test was marked `xfail` to record this honestly rather
+than leave a flaky test; Task 10 deleted that test along with the backend.
 
-## Open issue (found by a real generation run)
+## Closed by Task 7: generation failed at runtime
 
-The pack installs, loads, registers both nodes, and the model downloads and
-constructs — but **generation fails at runtime**:
+**Status: closed.** On the transformers backend the pack installed, loaded,
+registered both nodes, and the model downloaded and constructed — but
+**generation failed at runtime**:
 
 ```
 Error while invoking ... (qwen3_tts_custom_voice):
@@ -88,6 +90,12 @@ patches are proven to work. **Resolved:** a real generation now succeeds —
 40.88 s of 24 kHz audio, peak amplitude 0.959 (see Task 7).
 
 ## Goals
+
+> **Note:** these are the goals as originally written, before Task 10. Goals 1
+> and 3 were superseded: the pack now supports the whole `qwen3_tts` family
+> (CustomVoice, Base and VoiceDesign) through `audiocpp_cli`, and the
+> Transformers conflict no longer exists because the pack no longer uses
+> Transformers. See Task 10 and the Outcome.
 
 1. A community node pack that loads **Qwen3-TTS-12Hz-1.7B-CustomVoice** and
    synthesizes speech from `text` + `speaker` + `instruct` (+ all generation
@@ -209,12 +217,13 @@ fork's tree.
 **Target state after Task 10** (the transformers backend is gone):
 
 ```
-__init__.py                     # mandatory: imports both node classes
-requirements.txt                # no TTS runtime deps (pytest + huggingface_hub only)
+__init__.py                     # mandatory: imports both node classes; provisions the binary
+requirements.txt                # no TTS runtime deps (numpy/huggingface_hub/pytest only)
 README.md
 LICENSE                         # MIT
 NOTICE                          # third-party attributions (audio.cpp, Apache-2.0)
 IMPLEMENTATION.md               # this file
+pytest.ini                      # --confcutdir=tests
 nodes/
   __init__.py
   audio_field.py                # custom AudioField (unchanged)
@@ -225,12 +234,16 @@ utils/
   audiocpp.py                   # provision the binary at import, build args, run, read WAV
 bin/                            # git-ignored: the downloaded audiocpp_cli bundle + models
 wav/                            # git-ignored: the CLI's WAV output, emptied each synthesis
+workflows/
+  tts_to_video_ltx2.json        # example workflow (tts node renamed)
 tests/
   __init__.py
+  conftest.py
   test_scaffold.py
   test_audiocpp.py              # binary resolution, argument building, WAV read-back
   test_qwen3_tts_node.py
   test_ltx2_encode_audio.py
+  test_pack_registration.py
 ```
 
 `vendor/qwen_tts/` and `utils/qwen_cache.py` are deleted by Task 10.
@@ -428,7 +441,7 @@ confirms the diagnosis.
   succeeds.
 - **Commit:** `feat(nodes): add a device input so the TTS model can run on CPU`
 
-### Task 10 — Replace the transformers backend with `audiocpp_cli` — OPEN (main)
+### Task 10 — Replace the transformers backend with `audiocpp_cli` ✅
 
 Rewrite the TTS node to shell out to **`audiocpp_cli`** from
 [audio.cpp](https://github.com/0xShug0/audio.cpp) instead of loading the model in
@@ -615,21 +628,26 @@ not. This is accepted behavior, it also allow to automatically free the memory.
 - **Verify:** (1) **a real synthesis through `audiocpp_cli`**, asserting non-empty
   24 kHz audio; (2) the `AudioField` contract still feeds the LTX-2 encode node.
 - **Branch:** `main`.
-- **Commit:** `feat(nodes): replace the transformers backend with audiocpp_cli`
+- **Commits:** `feat(utils): add the audiocpp_cli backend (provisioning, args, WAV
+  read-back)`, `feat(nodes): rename the TTS node to qwen3_tts and drive it through
+  audiocpp_cli`, `refactor: remove the vendored Qwen tree and the transformers
+  backend`, `docs: document the audiocpp_cli backend`.
 
 ## Verification strategy
 
 - Unit tests run with **pytest inside the InvokeAI environment**, so
   `invokeai.*` imports resolve.
-- Node tests use **stubs** for the Qwen model and the LTX-2 VAE/vocoder
-  (mirroring `tests/backend/ltx2/test_ltx2_audio_conditioning.py`), so no GPU or
-  model weights are required.
-- An optional, gated integration smoke test can load the real model.
+- Node tests use **stubs** for the `audiocpp_cli` backend and the LTX-2
+  VAE/vocoder (mirroring `tests/backend/ltx2/test_ltx2_audio_conditioning.py`),
+  so no GPU, binary or model weights are required.
+- The `audiocpp` tests are fully mocked: no network, no binary, no model.
+- A real synthesis through `audiocpp_cli` was run by hand on this machine to
+  verify the backend end to end (see the verified facts under Task 10 and the
+  Outcome).
 
 ## Outcome
 
-Tasks 1–9 are implemented, verified and committed on `python_qwen3_tts_backend`. Task 10 is open on
-the `main` branch.
+Tasks 1–10 are implemented, verified and committed on `main`.
 
 | Task | Commit |
 | --- | --- |
@@ -642,26 +660,28 @@ the `main` branch.
 | 7 — Re-vendor | `fix(vendor): re-vendor from qwen-tts-compat for the transformers-5 runtime fixes` |
 | 8 — Model storage | `feat(nodes): store the Qwen3-TTS model under InvokeAI's models directory` |
 | 9 — Device input | `feat(nodes): add a device input so the TTS model can run on CPU` |
-| 10 — audiocpp | *open, on branch `main`* |
+| 10 — audiocpp | `feat(utils): add the audiocpp_cli backend`; `feat(nodes): rename the TTS node to qwen3_tts`; `refactor: remove the vendored Qwen tree`; `docs: document the audiocpp_cli backend` |
 
-Test suite: **47 passed** inside the InvokeAI environment, **32 passed / 17
-skipped** outside it. The skips are the tests that need `invokeai`.
+Test suite after Task 10: **64 passed**, with **no skips** — the pack no longer
+needs `invokeai` for its own unit tests to be meaningful, and the tests that did
+(the vendored-import and real-generation ones) went with the backend. The
+`audiocpp` tests are fully mocked: no network, no binary, no model.
 
-**Real generations succeed** (opt-in, `TTS_NODE_REAL_GENERATION=1`):
+**Real synthesis through `audiocpp_cli`** (0.6B CustomVoice Q8_0, this machine):
 
-| Device | Result |
+| Backend | Result |
 | --- | --- |
-| GPU (`cuda:0`, bfloat16) | 90 240 samples at 24 kHz (3.76 s), peak 0.723, **4.65 GB VRAM** |
-| CPU (float32) | 94 080 samples at 24 kHz (3.92 s), peak 0.449, **0.03 GB VRAM** |
+| CPU | 3.44 s of 24 kHz audio, RTF **0.67**, 0 GB VRAM |
+| GPU (Vulkan, warm) | 1.92 s of 24 kHz audio, RTF **0.17** (0.87 on the first run, which compiles shaders) |
 
-The CPU test is now `xfail`: it passes in isolation but fails intermittently
-(~30%) after a GPU model has been loaded in the same process — see the open bug
-at the top of this document.
-
-That check is what caught the runtime bug the earlier tests missed (Task 7) and
-the NaN-buffer bug that broke CPU (Task 9); it is now part of the suite.
+The GPU path is ~7× faster once warm. The earlier backend's numbers — GPU 4.65 GB
+VRAM, CPU float32 with an intermittent NaN — no longer apply: the quantised GGUF
+and the C++ runtime replaced them.
 
 ### Bugs found and fixed during implementation
+
+These are from Tasks 1–9, on the transformers backend that Task 10 removed. They
+are kept because they explain why that backend was replaced.
 
 1. `.gitignore`'s `models/` rule silently excluded the vendored `core/models/`
    package — narrowed to `/models/`.
@@ -682,7 +702,8 @@ the NaN-buffer bug that broke CPU (Task 9); it is now part of the suite.
    `inv_freq` buffer. Under `device_map="cpu"` the buffer is instead denormal
    garbage with NaNs mixed in, so the guard did not fire and sampling failed with
    `probability tensor contains either inf, nan or element < 0`. Fixed in all
-   three sites to also recompute a non-finite buffer — see Task 9.
+   three sites to also recompute a non-finite buffer — see Task 9. The residual
+   intermittency is the bug closed by Task 10.
 7. The fork imports `pad_token_id_of` but never uses it, reading
    `config.pad_token_id` directly at two sites. The real config carries
    `pad_token_id: null` so it worked there, but a minimal config without it
@@ -690,40 +711,47 @@ the NaN-buffer bug that broke CPU (Task 9); it is now part of the suite.
 
 ### Deviations from the plan
 
-- The vendored copy is upstream `python_qwen3_tts_backend`, not a moving
-  target; `cli/` and `__main__.py` were dropped.
-- `rope_scaling` is left intact rather than nulled when `rope_type == "default"`:
+- The vendored copy was upstream `python_qwen3_tts_backend`, not a moving target;
+  `cli/` and `__main__.py` were dropped. (Moot after Task 10.)
+- `rope_scaling` was left intact rather than nulled when `rope_type == "default"`:
   the talker's `rope_scaling` carries `mrope_section`/`interleaved`, which the
-  attention code reads. The shim resolves the missing `"default"` initializer
-  instead.
+  attention code reads. The shim resolved the missing `"default"` initializer
+  instead. (Moot after Task 10.)
 - The example workflow does **not** wire `video_output.source_audio`: that input
   muxes a source *clip's* audio back in (it calls `context.videos.get_path` on
   `source_video_name`), and a synthesized waveform has no source clip. The
   `"tts"` sentinel still satisfies the required field on the conditioning object.
+- **Task 10 went beyond the plan's outline.** The plan said "the existing node
+  shall be removed"; the node was instead renamed to `qwen3_tts` and given a
+  model dropdown over the whole family, with variant-driven inputs. The plan's
+  `audiocpp_model_manager` model download and its `cuda13.3` Linux binary were
+  both wrong for this machine and were replaced (see the verified facts under
+  Task 10). The `gpu` backend is Vulkan, not CUDA.
 
 ### Known limitations
 
-- **CPU synthesis intermittently returns NaN** (~30% after a GPU load in the same
-  process) — see the open bug at the top of this document.
-- **The default device is `cpu`**, which uses no VRAM but is markedly slower than
-  a GPU. Switch the node's `device` input to `cuda:N` for speed when VRAM allows.
-- **CPU runs in float32** regardless of the `dtype` input, because
-  `torch.multinomial` does not support bfloat16 on CPU.
+- **Linux only.** The binary download supports Linux; Windows and macOS are not
+  supported yet.
+- **The `gpu` backend is Vulkan, not CUDA.** The only Ubuntu CUDA asset is built
+  for compute capabilities 75–90, which does not cover newer cards (an RTX 5070
+  Ti is sm_120). The Vulkan build is architecture-independent and was verified
+  working here. A CUDA build would have to be compiled from source.
+- **A process per request.** The CLI reloads the weights on every synthesis, so
+  each run pays the model-load cost; the server would keep them warm. This is
+  accepted: it also frees the memory automatically.
+- **The first Vulkan run is slower** (RTF 0.87 vs 0.17 warm) because it compiles
+  shaders.
+- **The default backend is `cpu`**, which uses no VRAM but is markedly slower than
+  the GPU. Switch the node's `backend` input to `gpu` for speed when VRAM allows.
+- **The model location is fixed** at the pack's `bin/models/`; the node does not
+  let you change it, and the models are **not registered with InvokeAI's model
+  manager**.
+- **The `model` dropdown is a fixed list** mirroring the family's spec, minus
+  `qwen3_tts_0_6b_base_speech_decoder_rk3588` (an NPU decoder component, not a
+  runnable synthesis). It is not discovered dynamically, so a new upstream
+  package needs a code change.
+- **The binary download tracks the latest release**, so a future audio.cpp
+  release could change the CLI's interface under the pack. The pack pins nothing.
 - The example workflow has **not** been validated against a live InvokeAI
   instance; its LTX-2 model fields ship blank because each install assigns its
   own internal model IDs.
-- The vendored code is a snapshot of `qwen-tts-compat` at `eeb92abb`; re-sync
-  manually when the fork or upstream moves.
-- `qwen-tts`'s runtime dependencies (librosa, soundfile; and torchaudio, sox,
-  einops, onnxruntime for the 25 Hz voice-clone path) are listed in
-  `requirements.txt` for manual install — the Custom Node Manager does not
-  install them.
-- Installing `requirements.txt` modifies the InvokeAI environment. `librosa` is
-  pinned `<1` because librosa 1.x requires numpy>=2.1 while InvokeAI pins
-  `numpy<2.0.0`; a bare `librosa` breaks InvokeAI. InvokeAI's launcher uses a
-  uv-managed venv with no `pip`, so the install command is
-  `VIRTUAL_ENV=/path/to/Invoke/.venv uv pip install -r requirements.txt`.
-- The model is downloaded into InvokeAI's models directory on first use, but it
-  is **not registered with InvokeAI's model manager** — it is a plain directory
-  under `<models_path>/qwen3-tts/`, not a managed model. A pre-existing copy in
-  the Hugging Face home cache is left alone and is not reused.

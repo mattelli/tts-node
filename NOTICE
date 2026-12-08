@@ -5,25 +5,22 @@ Copyright (c) 2026 mattelli (mattellian@tiscali.it)
 Third-party software
 --------------------------------------------------------------------------
 
-Qwen3-TTS
-  Copyright 2026 The Alibaba Qwen team.
+audio.cpp
+  Copyright ShugoAI LLC.
   Licensed under the Apache License, Version 2.0.
-  Source: https://github.com/QwenLM/Qwen3-TTS
+  Source: https://github.com/0xShug0/audio.cpp
 
-  A copy of this software is vendored under `vendor/qwen_tts/`, taken from the
-  `qwen-tts-compat` fork and modified for compatibility with Transformers 5.x.
-  See `vendor/qwen_tts/VENDORING.md` for the exact provenance and the list of
-  changes.
+  The pack does not vendor audio.cpp. It downloads the prebuilt `audiocpp_cli`
+  release bundle at run time into the git-ignored `bin/` directory, and drives it
+  as a subprocess. The bundle ships its own LICENSE file, which is unpacked
+  alongside the binary. The GGUF model weights it runs are downloaded separately
+  by the pack's own model downloader; each model's licence is the one published
+  with that model.
 
-qwen-tts-compat
-  Copyright (c) Cezar Cocu and contributors.
-  Licensed under the Apache License, Version 2.0.
-  Source: https://github.com/cezarc1/qwen-tts-compat
+  The pack's `utils/audiocpp.py` is original code (MIT, see LICENSE) that drives
+  the binary; it contains no audio.cpp source.
 
-  An unofficial fork of Qwen3-TTS that adds Transformers 5.x support. The
-  vendored tree in `vendor/qwen_tts/` is taken from this fork at commit
-  `eeb92abbabcd6bf416fa2aa08646e2c85fa18c60`. Original copyright and license
-  headers are preserved in the vendored files.
+--------------------------------------------------------------------------
 
 A copy of the Apache License, Version 2.0 is available at:
     http://www.apache.org/licenses/LICENSE-2.0
