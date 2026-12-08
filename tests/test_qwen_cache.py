@@ -53,6 +53,19 @@ def test_resolve_dtype_rejects_unknown() -> None:
         qwen_cache.resolve_dtype("int8")
 
 
+def test_resolve_dtype_for_device_forces_float32_on_cpu() -> None:
+    """torch.multinomial does not support bfloat16 on CPU, so a CPU load must be
+    float32 whatever was asked for."""
+    assert qwen_cache.resolve_dtype_for_device("bfloat16", "cpu") is torch.float32
+    assert qwen_cache.resolve_dtype_for_device("float16", "cpu") is torch.float32
+    assert qwen_cache.resolve_dtype_for_device("float32", "cpu") is torch.float32
+
+
+def test_resolve_dtype_for_device_honours_the_dtype_on_gpu() -> None:
+    assert qwen_cache.resolve_dtype_for_device("bfloat16", "cuda:0") is torch.bfloat16
+    assert qwen_cache.resolve_dtype_for_device("float16", "cuda:0") is torch.float16
+
+
 def test_resolve_attn_downgrades_flash_attention_when_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(qwen_cache, "flash_attn_available", lambda: False)
     assert qwen_cache.resolve_attn_implementation("flash_attention_2") == "sdpa"
@@ -91,11 +104,11 @@ def test_load_model_passes_resolved_kwargs_to_the_loader(monkeypatch: pytest.Mon
     monkeypatch.setattr(qwen_cache, "flash_attn_available", lambda: False)
     loader = _RecordingLoader()
     qwen_cache.load_model(
-        "some/repo", dtype="bfloat16", attn_implementation="flash_attention_2", device="cpu", loader=loader
+        "some/repo", dtype="bfloat16", attn_implementation="flash_attention_2", device="cuda:0", loader=loader
     )
 
     _, kwargs = loader.calls[0]
-    assert kwargs["device_map"] == "cpu"
+    assert kwargs["device_map"] == "cuda:0"
     assert kwargs["dtype"] is torch.bfloat16
     assert kwargs["attn_implementation"] == "sdpa"
 
@@ -218,3 +231,35 @@ def test_load_model_loads_from_the_resolved_path(monkeypatch: pytest.MonkeyPatch
 
     loaded_path, _ = loader.calls[0]
     assert loaded_path == str(tmp_path / "Qwen3-TTS-12Hz-1.7B-CustomVoice")
+
+
+# --- device selection (Task 9) -------------------------------------------------
+
+
+def test_load_model_passes_the_requested_device_to_the_loader() -> None:
+    loader = _RecordingLoader()
+    qwen_cache.load_model("some/repo", dtype="float32", device="cuda:1", loader=loader)
+
+    _, kwargs = loader.calls[0]
+    assert kwargs["device_map"] == "cuda:1"
+
+
+def test_load_model_forces_float32_on_cpu() -> None:
+    """A CPU load must not keep bfloat16, which sampling cannot use there."""
+    loader = _RecordingLoader()
+    qwen_cache.load_model("some/repo", dtype="bfloat16", device="cpu", loader=loader)
+
+    _, kwargs = loader.calls[0]
+    assert kwargs["dtype"] is torch.float32
+
+
+def test_load_model_caches_cpu_and_gpu_loads_separately() -> None:
+    """The cache key includes the device, so a CPU and a GPU copy coexist."""
+    loader = _RecordingLoader()
+    cpu = qwen_cache.load_model("some/repo", dtype="float32", device="cpu", loader=loader)
+    gpu = qwen_cache.load_model("some/repo", dtype="float32", device="cuda:0", loader=loader)
+    cpu_again = qwen_cache.load_model("some/repo", dtype="float32", device="cpu", loader=loader)
+
+    assert cpu is not gpu
+    assert cpu is cpu_again
+    assert len(loader.calls) == 2

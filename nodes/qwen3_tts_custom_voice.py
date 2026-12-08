@@ -53,6 +53,7 @@ QWEN3_TTS_LANGUAGES = Literal[
 
 QWEN3_TTS_DTYPES = Literal["bfloat16", "float16", "float32"]
 QWEN3_TTS_ATTENTION = Literal["flash_attention_2", "sdpa", "eager"]
+QWEN3_TTS_DEVICES = Literal["cpu", "cuda:0", "cuda:1", "cuda:2", "cuda:3"]
 
 
 @invocation_output("qwen3_tts_custom_voice_output")
@@ -111,7 +112,14 @@ class Qwen3TTSCustomVoiceInvocation(BaseInvocation):
     )
     dtype: QWEN3_TTS_DTYPES = InputField(
         default="bfloat16",
-        description="Precision to load the model in. bfloat16 is recommended.",
+        description="Precision to load the model in. bfloat16 is recommended on GPU; "
+        "CPU always loads in float32 (bfloat16 sampling is unsupported there).",
+    )
+    device: QWEN3_TTS_DEVICES = InputField(
+        default="cpu",
+        description="Where to run the model. 'cpu' uses no VRAM, so the TTS model does not "
+        "compete with the generation models; it is slower. Pick a 'cuda:N' device to run on "
+        "a GPU instead.",
     )
     attn_implementation: QWEN3_TTS_ATTENTION = InputField(
         default="flash_attention_2",
@@ -142,6 +150,7 @@ class Qwen3TTSCustomVoiceInvocation(BaseInvocation):
             self.model_path,
             dtype=self.dtype,
             attn_implementation=self.attn_implementation,
+            device=self.device,
             model_dir=self.model_dir or None,
         )
 

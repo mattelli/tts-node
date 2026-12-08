@@ -51,10 +51,22 @@ Only these; the model logic is the fork's.
    but raises `AttributeError` on 5.23+, where they are read-only properties on
    `MimiModel`.
 3. **`cli/` and `__main__.py`** — removed (the Gradio demo is not used).
+4. **`_ensure_inv_freq()` (three sites: two in `core/models/modeling_qwen3_tts.py`,
+   one in `core/tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py`)** — the fork's
+   guard only recomputes a buffer that is **all zeros**. Under
+   `device_map="cpu"` the RoPE `inv_freq` buffer instead comes out as denormal
+   garbage with NaNs mixed in (`[2.08e-13, 0.0, 0.0, 0.0, 7.0e-45, 0.0]`), which
+   the all-zero test misses; the NaNs reach the logits and sampling then fails
+   with `probability tensor contains either inf, nan or element < 0`. The guard
+   now also recomputes a **non-finite** buffer, which makes CPU generation work.
+5. **`core/models/modeling_qwen3_tts.py`** — the fork imports `pad_token_id_of`
+   but never uses it, reading `config.pad_token_id` directly at two sites. Both
+   now use the helper. (The real config happens to carry `pad_token_id: null`, so
+   it worked there, but a minimal config without it raises `AttributeError`.)
 
 (`core/__init__.py` already imports the 25 Hz names lazily in the fork; that is
 kept as-is.)
 
 ## Re-syncing
 
-Re-copy the fork at a newer commit and re-apply the three changes above.
+Re-copy the fork at a newer commit and re-apply the changes above.

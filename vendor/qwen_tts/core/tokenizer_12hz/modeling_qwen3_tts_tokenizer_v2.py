@@ -268,12 +268,13 @@ class Qwen3TTSTokenizerV2DecoderRotatoryEmbedding(nn.Module):
 
     def _ensure_inv_freq(self, ref_tensor):
         # transformers>=5 + `from_pretrained(device_map=...)` materialises non-persistent buffers
-        # as zero tensors on the target device, which makes all RoPE frequencies zero. Recompute
-        # on first forward if we detect that situation.
+        # as zero tensors on the target device, which makes all RoPE frequencies zero. A CPU load
+        # instead yields denormal garbage with NaNs mixed in, which the all-zero test misses and
+        # which reaches the logits. Recompute on first forward in either case.
         import torch as _torch
         buf = self.inv_freq
         if buf is None or buf.device.type == "meta" or not _torch.is_floating_point(buf) or buf.numel() == 0 \
-                or not bool(_torch.any(buf != 0).item()):
+                or not bool(_torch.any(buf != 0).item()) or not bool(_torch.isfinite(buf).all().item()):
             inv_freq, self.attention_scaling = self.rope_init_fn(self.config, ref_tensor.device)
             inv_freq = inv_freq.to(device=ref_tensor.device)
             self.inv_freq = inv_freq

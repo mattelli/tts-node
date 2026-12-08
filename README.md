@@ -20,7 +20,8 @@ optional natural-language style instruction.
 | `instruct` | Optional style instruction, e.g. `speak angrily`. Empty for the voice's default delivery. |
 | `model_path` | A Hugging Face repo id or a local directory. Defaults to `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`. |
 | `model_dir` | Where to download the model when `model_path` is a repo id. Empty (default) = InvokeAI's models folder, `<models_path>/qwen3-tts`. Ignored when `model_path` is a local directory. |
-| `dtype` | `bfloat16` (default), `float16` or `float32`. |
+| `dtype` | `bfloat16` (default), `float16` or `float32`. Forced to `float32` on CPU, where bfloat16 sampling is unsupported. |
+| `device` | Where to run the model: `cpu` (default) or `cuda:0`…`cuda:3`. `cpu` uses no VRAM, so the TTS model does not compete with the generation models; it is slower. |
 | `attn_implementation` | `flash_attention_2` (default), `sdpa` or `eager`. Falls back to `sdpa` when flash-attn is not installed. |
 | `do_sample`, `temperature`, `top_p`, `top_k`, `repetition_penalty`, `max_new_tokens`, `non_streaming_mode`, `seed` | The model's generation parameters. |
 

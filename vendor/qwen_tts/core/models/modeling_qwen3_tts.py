@@ -547,9 +547,15 @@ class Qwen3TTSTalkerRotaryEmbedding(nn.Module):
         # on the target device. A zero RoPE frequency makes cos=1/sin=0 for every position, which
         # destroys positional information and collapses the talker into a pure language-model prior
         # (the classic "感谢观看"/"please subscribe" degeneration). Detect that case and recompute.
+        #
+        # A CPU load does not produce exact zeros, though: the buffer comes out as denormal
+        # garbage with NaNs mixed in (e.g. [2.08e-13, 0.0, 0.0, 0.0, 7.0e-45, 0.0]), which the
+        # all-zero test misses. Those NaNs reach the logits and sampling then fails with
+        # "probability tensor contains either inf, nan or element < 0", so a non-finite buffer
+        # has to be recomputed too.
         buf = self.inv_freq
         if buf is None or buf.device.type == "meta" or not torch.is_floating_point(buf) or buf.numel() == 0 \
-                or not bool(torch.any(buf != 0).item()):
+                or not bool(torch.any(buf != 0).item()) or not bool(torch.isfinite(buf).all().item()):
             inv_freq, self.attention_scaling = self.rope_init_fn(self.config, ref_tensor.device)
             inv_freq = inv_freq.to(device=ref_tensor.device)
             self.inv_freq = inv_freq
@@ -595,7 +601,7 @@ class Qwen3TTSRotaryEmbedding(nn.Module):
         # See Qwen3TTSTalkerRotaryEmbedding._ensure_inv_freq for rationale.
         buf = self.inv_freq
         if buf is None or buf.device.type == "meta" or not torch.is_floating_point(buf) or buf.numel() == 0 \
-                or not bool(torch.any(buf != 0).item()):
+                or not bool(torch.any(buf != 0).item()) or not bool(torch.isfinite(buf).all().item()):
             inv_freq, self.attention_scaling = self.rope_init_fn(self.config, ref_tensor.device)
             inv_freq = inv_freq.to(device=ref_tensor.device)
             self.inv_freq = inv_freq

@@ -47,6 +47,18 @@ def resolve_dtype(name: str) -> torch.dtype:
         raise ValueError(f"Unsupported dtype {name!r}; expected one of: {supported}.") from None
 
 
+def resolve_dtype_for_device(name: str, device: str) -> torch.dtype:
+    """The dtype to load with, forced to ``float32`` on CPU.
+
+    ``torch.multinomial`` does not support bfloat16 on CPU, so sampling fails
+    outright with the model's default precision. CPU loads therefore use float32
+    regardless of what was asked for.
+    """
+    if device == "cpu":
+        return torch.float32
+    return resolve_dtype(name)
+
+
 def flash_attn_available() -> bool:
     """Whether FlashAttention 2 can be used in this environment.
 
@@ -164,10 +176,12 @@ def load_model(
 
     Args:
         model_path: A Hugging Face repo id or a local directory.
-        dtype: One of ``bfloat16``, ``float16``, ``float32``.
+        dtype: One of ``bfloat16``, ``float16``, ``float32``. Forced to
+            ``float32`` on CPU, where bfloat16 sampling is unsupported.
         attn_implementation: The requested attention backend; ``flash_attention_2``
             degrades to ``sdpa`` when flash-attn is unavailable.
-        device: The device to load onto; resolved by :func:`default_device` when omitted.
+        device: The device to load onto (``"cpu"`` or ``"cuda:N"``); resolved by
+            :func:`default_device` when omitted.
         model_dir: Where to download a repo id. Defaults to InvokeAI's models
             directory (``<models_path>/qwen3-tts``); a local ``model_path`` is used
             as-is.
@@ -176,9 +190,9 @@ def load_model(
     Returns:
         The loaded model, shared across calls with the same settings.
     """
-    torch_dtype = resolve_dtype(dtype)
-    attn = resolve_attn_implementation(attn_implementation)
     resolved_device = device or default_device()
+    torch_dtype = resolve_dtype_for_device(dtype, resolved_device)
+    attn = resolve_attn_implementation(attn_implementation)
     resolved_path = ensure_model(model_path, resolve_model_dir(model_dir))
 
     key = (resolved_path, dtype, attn, resolved_device)

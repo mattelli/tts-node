@@ -3,13 +3,14 @@
 This document is the written plan for the node pack, kept in sync with the work
 as it landed.
 
-> **Status: Tasks 1–8 complete; Task 9 open.** Tasks 1–8 are implemented and
-> committed. Task 7 fixed the runtime bug a real generation run exposed, and a
-> real generation now succeeds; Task 8 moved the model storage into InvokeAI's
-> models directory. Task 9 adds a `device` input so the model can run on CPU and
-> stop competing with the generation models for VRAM. The verification line under
-> each task is what was actually run. See the "Outcome" section at the end for the
-> final state, the bugs found during implementation, and the known limitations.
+> **Status: Tasks 1–9 complete.** All tasks are implemented and committed. Task 7
+> fixed the runtime bug a real generation run exposed; Task 8 moved the model
+> storage into InvokeAI's models directory; Task 9 added a `device` input
+> (default `cpu`) so the model stops competing with the generation models for
+> VRAM, which required fixing a second bug that broke CPU generation. The
+> verification line under each task is what was actually run. See the "Outcome"
+> section at the end for the final state, the bugs found during implementation,
+> and the known limitations.
 
 ## Open issue (found by a real generation run)
 
@@ -289,7 +290,7 @@ from InvokeAI's config (`context.config.get().models_path`, e.g.
   environment — a real download landing in that directory.
 - **Commit:** `feat(nodes): store the Qwen3-TTS model under InvokeAI's models directory`
 
-### Task 9 — Add a `device` input so the model can run on CPU — OPEN
+### Task 9 — Add a `device` input so the model can run on CPU ✅
 
 The node always loads the model onto the GPU. Measured: **4.62 GB** of VRAM for
 the 1.7B model, on a 16 GB card that also holds the LTX-2 stack (VAE, Gemma-4
@@ -351,8 +352,7 @@ confirms the diagnosis.
 
 ## Outcome
 
-Tasks 1–8 are implemented, verified and committed — one commit per task. Task 9
-is open (see above).
+All nine tasks are implemented, verified and committed — one commit per task.
 
 | Task | Commit |
 | --- | --- |
@@ -364,14 +364,20 @@ is open (see above).
 | 6 — Wire-up | `docs: wire up node pack, document usage and installation` |
 | 7 — Re-vendor | `fix(vendor): re-vendor from qwen-tts-compat for the transformers-5 runtime fixes` |
 | 8 — Model storage | `feat(nodes): store the Qwen3-TTS model under InvokeAI's models directory` |
+| 9 — Device input | `feat(nodes): add a device input so the TTS model can run on CPU` |
 
-Test suite: **42 passed** inside the InvokeAI environment, **27 passed / 16
+Test suite: **47 passed** inside the InvokeAI environment, **32 passed / 17
 skipped** outside it. The skips are the tests that need `invokeai`.
 
-**A real generation succeeds** (Task 7): 40.88 s of 24 kHz audio, peak amplitude
-0.959. That check — `tests/test_real_generation.py`, opt-in via
-`TTS_NODE_REAL_GENERATION=1` — is what caught the runtime bug the earlier tests
-missed, and it is now part of the suite.
+**Real generations succeed** (opt-in, `TTS_NODE_REAL_GENERATION=1`):
+
+| Device | Result |
+| --- | --- |
+| GPU (`cuda:0`, bfloat16) | 90 240 samples at 24 kHz (3.76 s), peak 0.723, **4.65 GB VRAM** |
+| CPU (float32) | 94 080 samples at 24 kHz (3.92 s), peak 0.449, **0.03 GB VRAM** |
+
+That check is what caught the runtime bug the earlier tests missed (Task 7) and
+the NaN-buffer bug that broke CPU (Task 9); it is now part of the suite.
 
 ### Bugs found and fixed during implementation
 
@@ -386,6 +392,19 @@ missed, and it is now part of the suite.
    pytest's default import mode walks up from `tests/`, finds the root package
    and imports the pack itself as a test module, which needs `invokeai`. Fixed
    with `--confcutdir=tests` in `pytest.ini`.
+5. The vendored modeling code did not actually run under Transformers 5.x: a real
+   generation failed in the talker's attention with
+   `Expected key.size(1) == value.size(1)`. The hand-rolled shim covered the
+   import-level moves but not the runtime fixes — see Task 7.
+6. The fork's `_ensure_inv_freq()` guard only recomputed an **all-zero** RoPE
+   `inv_freq` buffer. Under `device_map="cpu"` the buffer is instead denormal
+   garbage with NaNs mixed in, so the guard did not fire and sampling failed with
+   `probability tensor contains either inf, nan or element < 0`. Fixed in all
+   three sites to also recompute a non-finite buffer — see Task 9.
+7. The fork imports `pad_token_id_of` but never uses it, reading
+   `config.pad_token_id` directly at two sites. The real config carries
+   `pad_token_id: null` so it worked there, but a minimal config without it
+   raises `AttributeError`. Both sites now use the helper.
 
 ### Deviations from the plan
 
@@ -402,12 +421,10 @@ missed, and it is now part of the suite.
 
 ### Known limitations
 
-- **The model loads onto the GPU and occupies ~4.62 GB of VRAM**, competing with
-  the generation models on a 16 GB card. Task 9 adds a `device` input (default
-  `cpu`) to avoid this.
-- **CPU generation is currently broken** — the RoPE `inv_freq` buffers come out
-  as NaN under `device_map="cpu"`, which the fork's `_ensure_inv_freq()` guard
-  does not catch. Task 9 fixes it.
+- **The default device is `cpu`**, which uses no VRAM but is markedly slower than
+  a GPU. Switch the node's `device` input to `cuda:N` for speed when VRAM allows.
+- **CPU runs in float32** regardless of the `dtype` input, because
+  `torch.multinomial` does not support bfloat16 on CPU.
 - The example workflow has **not** been validated against a live InvokeAI
   instance; its LTX-2 model fields ship blank because each install assigns its
   own internal model IDs.
