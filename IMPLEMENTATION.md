@@ -3,10 +3,45 @@
 This document is the written plan for the node pack, kept in sync with the work
 as it landed.
 
-> **Status: complete.** All six tasks below are implemented and committed, one
-> commit per task. The verification line under each task is what was actually
+> **Status: Tasks 1–6 complete; Tasks 7–8 open.** Tasks 1–6 are implemented and
+> committed. A real generation run then exposed a **runtime bug** in the vendored
+> code (see "Open issue" below), which Tasks 7 and 8 address along with the model
+> storage location. The verification line under each task is what was actually
 > run. See the "Outcome" section at the end for the final state, the bugs found
 > during implementation, and the known limitations.
+
+## Open issue (found by a real generation run)
+
+The pack installs, loads, registers both nodes, and the model downloads and
+constructs — but **generation fails at runtime**:
+
+```
+Error while invoking ... (qwen3_tts_custom_voice):
+Expected key.size(1) == value.size(1) to be true, but got false.
+```
+
+It fails inside the talker's attention during `generate`:
+
+```
+generate_custom_voice -> model.generate -> talker.generate -> transformers _sample
+  -> talker forward -> decoder_layer -> self_attn -> sdpa_attention_forward
+```
+
+The talker is GQA (`num_attention_heads=16`, `num_key_value_heads=8`), so key and
+value reach SDPA with mismatched head counts. My `_compat.py` shim covered the
+*import-level* Transformers-5 moves (mask builders, RoPE registry,
+`pad_token_id`) but **not the runtime shape/positioning fixes** that the
+`qwen-tts-compat` fork already carries. Comparing the two trees shows the fork
+also patches:
+
+- `_ensure_inv_freq()` on both RoPE classes — `inv_freq` is a non-persistent
+  buffer, so under `from_pretrained(device_map=...)` it is initialised on the
+  `meta` device and materialises as **zeros**, destroying positional information.
+- Causal-mask shape correction in `eager_attention_forward`.
+- `position_ids` / cache-offset handling in the talker forward.
+
+**Conclusion: Option B (hand-rolled shim) was the wrong call, or at least badly
+executed.** Task 7 replaces it with the fork's proven patches.
 
 ## Goals
 
@@ -60,12 +95,14 @@ as it landed.
 | 6 | `fps` default **24**; Node B also emits `num_frames` and `fps`. |
 | 7 | Precision/attention: **bfloat16 + flash_attention_2**, fallback **sdpa**. |
 | 8 | Written plan: **yes**; one commit per task, one task at a time, confirm before the next. |
-| 9 | Vendoring: **B2** — upstream `main` + our own `_compat.py` shim. |
+| 9 | Vendoring: **B2** — upstream `main` + our own `_compat.py` shim. **Superseded by Task 7** (see below). |
 | 10 | Shim tolerates `transformers>=5.6,<6`. |
-| 11 | Vendored snapshot re-synced manually when Qwen fixes upstream. |
+| 11 | Vendored snapshot re-synced manually when Qwen fixes upstream. **Superseded by Task 7.** |
 | 12 | Node accepts a HF repo id **or** a local dir; runtime download allowed. |
 | 13 | `gradio` dropped. |
 | 14 | Waveform handoff: a small custom `AudioField { tensor_name: str, sample_rate: int }` in the pack. |
+| 15 | **(Task 7)** Replace the hand-rolled shim with `qwen-tts-compat`, the fork that already carries the Transformers-5 runtime fixes. |
+| 16 | **(Task 8)** Store the model under InvokeAI's models directory (`<models_path>/qwen3-tts/`), not the user's HF home cache. |
 
 ## Repository layout
 
@@ -147,6 +184,77 @@ instructions + license note; optional example workflow JSON.
 - **Verify:** import/schema test that both invocations register.
 - **Commit:** `docs: wire up node pack, document usage and installation`
 
+### Task 7 — Switch the vendored code to `qwen-tts-compat` — OPEN
+
+Replace the hand-rolled `_compat.py` shim with the fork that already carries the
+Transformers-5 runtime fixes, so generation actually runs.
+
+**Why:** a real generation run fails in the talker's attention
+(`Expected key.size(1) == value.size(1)`). The fork patches the runtime behaviour
+my shim missed — zeroed `inv_freq` under `device_map`, causal-mask shape
+correction, and `position_ids`/cache-offset handling (see "Open issue").
+
+**Fork:** https://github.com/cezarc1/qwen-tts-compat (PyPI `qwen-tts-compat`,
+Apache-2.0, import package stays `qwen_tts`).
+
+**Approach — two options, to be decided before starting:**
+
+- **(a) Re-vendor from the fork's patched tree.** Keep the vendored architecture
+  (no runtime dependency on a third-party package), but replace our tree with the
+  fork's. Preserves the offline/no-extra-dependency property.
+- **(b) Depend on `qwen-tts-compat`.** Delete `vendor/qwen_tts/`, add
+  `qwen-tts-compat` to `requirements.txt`. Least code to maintain, but adds a
+  single-maintainer third-party dependency.
+
+**Work (assuming (a)):**
+- Fetch the fork at a pinned commit; replace `vendor/qwen_tts/`.
+- Re-apply the changes we still need: drop `cli/`/`__main__.py`; keep the 25 Hz
+  lazy import (Part B) so `torchaudio`/`sox`/`einops` stay optional; keep the
+  `MimiModel` read-only-attribute fix if the fork lacks it.
+- Update `vendor/qwen_tts/VENDORING.md` with the new provenance and the fork's
+  patch list.
+- Update `NOTICE` to credit the fork.
+- Re-check `requirements.txt` still resolves without touching InvokeAI's
+  numpy/torch.
+
+- **Verify:** (1) the existing test suite passes in the InvokeAI environment;
+  (2) **a real generation** — load the 1.7B model and call
+  `generate_custom_voice`, asserting non-empty 24 kHz audio. This is the check
+  that was missing before.
+- **Commit:** `fix(vendor): adopt qwen-tts-compat's transformers-5 runtime fixes`
+
+### Task 8 — Store the model under InvokeAI's models directory — OPEN
+
+The model currently downloads to the user's Hugging Face home cache
+(`~/.cache/huggingface/hub/models--Qwen--Qwen3-TTS-12Hz-1.7B-CustomVoice`), which
+is invisible to InvokeAI's model manager and outside its disk management. Move it
+under InvokeAI's models directory.
+
+**Target:** `<models_path>/qwen3-tts/<model-name>/`, where `models_path` comes
+from InvokeAI's config (`context.config.get().models_path`, e.g.
+`/home/max/Invoke/models`).
+
+**Approach:**
+- Resolve the destination from `context.config.get().models_path` in the node,
+  falling back to the HF cache when the config is unavailable.
+- Download with `huggingface_hub.snapshot_download(..., local_dir=<dest>)` (or
+  pass `cache_dir`/`local_dir` through `from_pretrained`) so the snapshot lands in
+  a plain directory rather than the content-addressed `blobs/` cache.
+- Keep `model_path` accepting a HF repo id **or** a local directory (decision 12):
+  an explicit local path still wins; only the default repo id is redirected.
+- Document the location in the README.
+
+**Open questions to settle before starting:**
+- Should the download be a **manual step** (documented, explicit) or automatic on
+  first run?
+- Should the node expose a `model_dir` input so the user can choose the location?
+- What happens to the existing copy already in the HF cache — leave it, or
+  document how to reclaim the space?
+
+- **Verify:** a test asserting the resolved destination is under `models_path`,
+  plus (in the InvokeAI environment) a real download landing in that directory.
+- **Commit:** `feat(nodes): store the Qwen3-TTS model under InvokeAI's models directory`
+
 ## Verification strategy
 
 - Unit tests run with **pytest inside the InvokeAI environment**, so
@@ -158,7 +266,8 @@ instructions + license note; optional example workflow JSON.
 
 ## Outcome
 
-All six tasks are implemented, verified and committed — one commit per task.
+Tasks 1–6 are implemented, verified and committed — one commit per task. Tasks 7
+and 8 are open (see above).
 
 | Task | Commit |
 | --- | --- |
@@ -169,9 +278,14 @@ All six tasks are implemented, verified and committed — one commit per task.
 | 5 — Node B | `feat(nodes): add LTX-2 audio-latent encode node` |
 | 6 — Wire-up | `docs: wire up node pack, document usage and installation` |
 
-`python -m pytest` reports **18 passed, 14 skipped**. The skips are the tests
-that need `invokeai`; run them inside the InvokeAI environment after
-`pip install -r requirements.txt`.
+`python -m pytest` reports **33 passed** inside the InvokeAI environment, and
+**18 passed, 15 skipped** outside it. The skips are the tests that need
+`invokeai`.
+
+**What those tests do *not* cover: a real generation.** They verify registration,
+parameter passthrough, the encode node's output, model *construction*, and the
+workflow's shape — but not loading the weights and synthesizing audio. That gap
+is exactly where the runtime bug (see "Open issue") hid, and Task 7 closes it.
 
 ### Bugs found and fixed during implementation
 
@@ -202,14 +316,20 @@ that need `invokeai`; run them inside the InvokeAI environment after
 
 ### Known limitations
 
+- **Generation does not run yet** under Transformers 5.x — see "Open issue".
+  Task 7 fixes it.
+- The model is stored in the user's Hugging Face home cache, not InvokeAI's
+  models directory, so it is invisible to the model manager. Task 8 moves it.
 - The example workflow has **not** been validated against a live InvokeAI
   instance; its LTX-2 model fields ship blank because each install assigns its
   own internal model IDs.
-- The vendored code is a snapshot; re-sync manually when Qwen ships upstream
-  Transformers-5 support.
-- `qwen-tts`'s runtime dependencies (librosa, torchaudio, sox, einops,
-  onnxruntime) are listed in `requirements.txt` for manual install — the Custom
-  Node Manager does not install them.
-- The Transformers-5 shim was exercised under 5.26 (package import, config
-  build, full model construction, and a decoder-transformer forward pass); the
-  InvokeAI-gated tests still need a run inside InvokeAI 7.x itself.
+- The vendored code is a snapshot; re-sync manually when the fork or upstream
+  moves (Task 7 changes which tree is vendored).
+- `qwen-tts`'s runtime dependencies (librosa, soundfile; and torchaudio, sox,
+  einops, onnxruntime for the 25 Hz path) are listed in `requirements.txt` for
+  manual install — the Custom Node Manager does not install them.
+- Installing `requirements.txt` modifies the InvokeAI environment. `librosa` is
+  pinned `<1` because librosa 1.x requires numpy>=2.1 while InvokeAI pins
+  `numpy<2.0.0`; a bare `librosa` breaks InvokeAI. InvokeAI's launcher uses a
+  uv-managed venv with no `pip`, so the install command is
+  `VIRTUAL_ENV=/path/to/Invoke/.venv uv pip install -r requirements.txt`.
