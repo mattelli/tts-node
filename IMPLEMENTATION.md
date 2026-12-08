@@ -3,9 +3,9 @@
 This document is the written plan for the node pack, kept in sync with the work
 as it landed.
 
-> **Status: Tasks 1–6 complete; Tasks 7–8 open.** Tasks 1–6 are implemented and
-> committed. A real generation run then exposed a **runtime bug** in the vendored
-> code (see "Open issue" below), which Tasks 7 and 8 address along with the model
+> **Status: Tasks 1–7 complete; Task 8 open.** Tasks 1–7 are implemented and
+> committed. Task 7 fixed the runtime bug a real generation run exposed (see
+> "Open issue" below), and a real generation now succeeds. Task 8 moves the model
 > storage location. The verification line under each task is what was actually
 > run. See the "Outcome" section at the end for the final state, the bugs found
 > during implementation, and the known limitations.
@@ -41,8 +41,9 @@ also patches:
 - `position_ids` / cache-offset handling in the talker forward.
 
 **Conclusion: Option B (hand-rolled shim) was the wrong call, or at least badly
-executed.** Task 7 replaces it by depending on `qwen-tts-compat`, whose patches
-are already proven to work; re-vendoring from the fork is kept as Plan B.
+executed.** Task 7 replaced it by re-vendoring from `qwen-tts-compat`, whose
+patches are proven to work. **Resolved:** a real generation now succeeds —
+40.88 s of 24 kHz audio, peak amplitude 0.959 (see Task 7).
 
 ## Goals
 
@@ -102,17 +103,18 @@ are already proven to work; re-vendoring from the fork is kept as Plan B.
 | 12 | Node accepts a HF repo id **or** a local dir; runtime download allowed. |
 | 13 | `gradio` dropped. |
 | 14 | Waveform handoff: a small custom `AudioField { tensor_name: str, sample_rate: int }` in the pack. |
-| 15 | **(Task 7)** Depend on `qwen-tts-compat` (the fork carrying the Transformers-5 runtime fixes), installed with `--no-deps`. Re-vendoring from the fork is **Plan B**. |
+| 15 | **(Task 7)** Re-vendor from `qwen-tts-compat` (the fork carrying the Transformers-5 runtime fixes), re-applying our lazy 25 Hz import. Depending on the fork was tried and rejected — it cannot be installed cleanly. |
 | 16 | **(Task 8)** Store the model under InvokeAI's models directory (`<models_path>/qwen3-tts/`), not the user's HF home cache. Download is automatic on first run; the node exposes a `model_dir` input (default = InvokeAI's models folder); the existing HF-cache copy is left alone. |
 
 ## Repository layout
 
-The layout below is the **target** state (after Tasks 7 and 8). The `vendor/`
-tree is removed by Task 7.
+The layout below is the **target** state (after Tasks 7 and 8). Task 7 replaces
+the vendored tree's contents with the fork's patched tree, so `vendor/qwen_tts/`
+stays but its provenance changes.
 
 ```
 __init__.py                     # mandatory: imports both node classes
-requirements.txt                # qwen-tts-compat (--no-deps); transformers>=5.6,<6; accelerate>=1.12.0; librosa<1; soundfile
+requirements.txt                # transformers>=5.6,<6; accelerate>=1.12.0; librosa<1; soundfile
 README.md
 LICENSE                         # MIT
 NOTICE                          # third-party attributions
@@ -122,21 +124,26 @@ nodes/
   audio_field.py                # custom AudioField
   qwen3_tts_custom_voice.py     # Node A (gains a model_dir input in Task 8)
   ltx2_encode_audio.py          # Node B
+vendor/
+  __init__.py
+  qwen_tts/                     # vendored from qwen-tts-compat (Task 7)
+    core/_compat.py             # the fork's Transformers-5 shim
+    ...
 utils/
   __init__.py
   qwen_cache.py                 # module-level model cache + dtype/attn resolution
 tests/
   __init__.py
   test_scaffold.py
-  test_vendor_imports.py        # retargeted at the installed qwen_tts (Task 7)
+  test_vendor_imports.py
   test_qwen_cache.py
   test_qwen3_tts_node.py
   test_ltx2_encode_audio.py
 ```
 
-**Current state (Tasks 1–6):** as above, plus `vendor/__init__.py` and
-`vendor/qwen_tts/` (the vendored upstream tree with our `core/_compat.py` shim),
-which Task 7 removes.
+**Current state (Tasks 1–6):** as above, but `vendor/qwen_tts/` is the upstream
+`main` snapshot with our own `core/_compat.py` shim. Task 7 replaces it with the
+fork's tree.
 
 ## Tasks (one commit each)
 
@@ -187,59 +194,62 @@ instructions + license note; optional example workflow JSON.
 - **Verify:** import/schema test that both invocations register.
 - **Commit:** `docs: wire up node pack, document usage and installation`
 
-### Task 7 — Depend on `qwen-tts-compat` — OPEN
+### Task 7 — Re-vendor from `qwen-tts-compat` ✅
 
-Replace the hand-rolled `_compat.py` shim with the fork that already carries the
-Transformers-5 runtime fixes, so generation actually runs.
+Replace the hand-rolled `_compat.py` shim with the fork's tree, which already
+carries the Transformers-5 runtime fixes, so generation actually runs.
 
 **Why:** a real generation run fails in the talker's attention
 (`Expected key.size(1) == value.size(1)`). The fork patches the runtime behaviour
 my shim missed — zeroed `inv_freq` under `device_map`, causal-mask shape
 correction, and `position_ids`/cache-offset handling (see "Open issue").
 
-**Fork:** https://github.com/cezarc1/qwen-tts-compat (PyPI `qwen-tts-compat`,
-Apache-2.0, import package stays `qwen_tts`).
+**Fork:** https://github.com/cezarc1/qwen-tts-compat (Apache-2.0, import package
+`qwen_tts`). Pinned commit: `eeb92abbabcd6bf416fa2aa08646e2c85fa18c60`
+(2026-07-25).
 
-**Decision: option (b) — depend on `qwen-tts-compat`.** Delete `vendor/qwen_tts/`
-and add the fork to `requirements.txt`. Re-vendoring from the fork's patched tree
-is kept as **Plan B** if the dependency proves problematic.
+**Decision: option (a) — re-vendor from the fork's patched tree.** Option (b)
+(depend on `qwen-tts-compat`) was tried first and **rejected**, because it cannot
+be installed cleanly:
 
-**⚠️ Dependency caveat (verified by dry run).** The fork's metadata declares
-`librosa`, `torchaudio`, `sox`, `onnxruntime` and `einops` as **hard**
-dependencies, so a plain `uv pip install qwen-tts-compat` pulls
-`torchaudio==2.11.1` and `sox==1.5.0` into InvokeAI's environment. `torchaudio` is
-version-locked to torch (InvokeAI runs torch 2.13, torchaudio's latest is 2.11.1),
-so that is a mismatch we do not want. The fork's *code* does not need them for
-the 12 Hz path — it already imports the 25 Hz tokenizer lazily and its 12 Hz
-modeling imports none of them. So install it **without its dependency metadata**:
+- **With dependencies:** the fork declares `librosa`, `torchaudio`, `sox`,
+  `onnxruntime` and `einops` as **hard** dependencies, so it pulls
+  `torchaudio==2.11.1` (built for torch 2.11; InvokeAI runs torch 2.13) and `sox`
+  into InvokeAI's environment.
+- **With `--no-deps`:** `import qwen_tts` **fails** with
+  `ModuleNotFoundError: No module named 'sox'`, because the fork imports the
+  25 Hz tokenizer **eagerly** (`inference/qwen3_tts_tokenizer.py` imports
+  `tokenizer_25hz.modeling_qwen3_tts_tokenizer_v1`, whose `vq/speech_vq.py` does
+  `import sox`, `import onnxruntime`, `import torchaudio.compliance.kaldi`).
+  Verified by running the import with those packages absent.
 
-```bash
-VIRTUAL_ENV=/path/to/Invoke/.venv uv pip install --no-deps qwen-tts-compat
-```
-
-`requirements.txt` then lists the fork plus the dependencies we actually need
-(`librosa<1`, `soundfile`), with a comment explaining the `--no-deps` install and
-why. Verified: `uv pip install --dry-run --no-deps qwen-tts-compat` installs only
-the fork itself.
+The eager 25 Hz import is exactly what our Part-B fix removed, and the fork never
+made that fix. Re-vendoring lets us keep the fork's runtime fixes *and* the lazy
+import, with no third-party runtime dependency.
 
 **Work:**
-- Delete `vendor/qwen_tts/` (and `vendor/` if it becomes empty) and
-  `vendor/qwen_tts/VENDORING.md`.
-- Add `qwen-tts-compat` to `requirements.txt`, with the `--no-deps` note.
-- Update `utils/qwen_cache.py`'s lazy import from `..vendor.qwen_tts` to the
-  installed `qwen_tts`.
-- Update `NOTICE` (drop the vendored-code attribution; note the dependency).
-- Update `README.md`: the install command, and the compatibility section.
-- Update `tests/test_vendor_imports.py`: it currently imports `vendor.qwen_tts`
-  and loads `_compat.py` by path. Retarget it at the installed `qwen_tts`, and
-  drop the tests that only exercised our own shim.
-- Keep the `MimiModel` read-only-attribute fix only if the fork still needs it
-  (check; the fork's tree is the reference).
+- Replace `vendor/qwen_tts/` with the fork's `qwen_tts/` at the pinned commit.
+- Drop `cli/` and `__main__.py` (the Gradio demo is unused).
+- **Re-apply the lazy 25 Hz import** (Part B), which the fork lacks:
+  - `core/__init__.py`: PEP 562 `__getattr__` for the two V1 names; V2 names
+    eager. (The fork already does this — verify and keep.)
+  - `inference/qwen3_tts_tokenizer.py`: the fork imports the V1 names **eagerly**
+    at module scope. Move them behind the `_register_tokenizers()` helper, which
+    registers V2 always and V1 only when importable.
+- Keep the `MimiModel` `upsample`/`decoder_transformer` handling: the fork still
+  assigns them, which is fine on InvokeAI's transformers 5.10.4 (those names do
+  not exist there) but breaks on 5.23+ where they are read-only properties. Keep
+  our version that drops them.
+- Update `vendor/qwen_tts/VENDORING.md` with the new provenance (fork + commit)
+  and the list of changes we re-applied.
+- Update `NOTICE` to credit the fork.
+- `requirements.txt` is unchanged (`librosa<1`, `soundfile`); no new dependency.
+- `utils/qwen_cache.py` keeps importing `..vendor.qwen_tts` (no change).
 
 - **Verify:** (1) the test suite passes in the InvokeAI environment; (2) **a real
   generation** — load the 1.7B model and call `generate_custom_voice`, asserting
   non-empty 24 kHz audio. This is the check that was missing before.
-- **Commit:** `fix(deps): depend on qwen-tts-compat for transformers-5 support`
+- **Commit:** `fix(vendor): re-vendor from qwen-tts-compat for the transformers-5 runtime fixes`
 
 ### Task 8 — Store the model under InvokeAI's models directory — OPEN
 

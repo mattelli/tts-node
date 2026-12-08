@@ -26,7 +26,8 @@ import torch
 from torch.nn.utils.rnn import pad_sequence
 from transformers import AutoConfig, AutoFeatureExtractor, AutoModel
 
-from ..core import Qwen3TTSTokenizerV2Config, Qwen3TTSTokenizerV2Model
+from ..core.tokenizer_12hz.configuration_qwen3_tts_tokenizer_v2 import Qwen3TTSTokenizerV2Config
+from ..core.tokenizer_12hz.modeling_qwen3_tts_tokenizer_v2 import Qwen3TTSTokenizerV2Model
 
 AudioInput = Union[
     str,  # wav path, or base64 string
@@ -49,7 +50,8 @@ def _register_tokenizers() -> None:
     AutoModel.register(Qwen3TTSTokenizerV2Config, Qwen3TTSTokenizerV2Model)
 
     try:
-        from ..core import Qwen3TTSTokenizerV1Config, Qwen3TTSTokenizerV1Model
+        from ..core.tokenizer_25hz.configuration_qwen3_tts_tokenizer_v1 import Qwen3TTSTokenizerV1Config
+        from ..core.tokenizer_25hz.modeling_qwen3_tts_tokenizer_v1 import Qwen3TTSTokenizerV1Model
     except ImportError:
         # The 25 Hz dependencies are not installed. Only a 25 Hz model needs
         # them; the 12 Hz path is unaffected.

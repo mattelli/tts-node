@@ -1,6 +1,5 @@
 # coding=utf-8
-# Copyright 2026 The Alibaba Qwen team.
-# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 The Qwen team, Alibaba Group and the HuggingFace Inc. team. All rights reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -13,37 +12,26 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Span the Transformers 5.x model-authoring API.
+"""Span the Transformers 5.x model-authoring API, which moved during the 5 series.
 
-The vendored Qwen3-TTS code targets Transformers' *internal* authoring API, and
-several of those internals moved during the 5.x series. Upstream `qwen-tts`
-sidesteps this by pinning ``transformers==4.57.3``, which cannot coexist with
-InvokeAI 7.x (``transformers>=5.10.4,<5.11``). Rather than pin, each helper below
-detects what the installed release actually provides, by introspection rather
-than version comparison, so back-ports and forks behave correctly too.
+Three internals this model builds on changed at different points in 5.x:
 
-The internals that moved:
+===========================  ===========================================
+``check_model_inputs``       replaced by ``merge_with_config_defaults`` in 5.1
+``ROPE_INIT_FUNCTIONS``      lost ``"default"``; gained ``"proportional"`` in 5.6
+``create_causal_mask``       renamed ``input_embeds`` -> ``inputs_embeds`` in
+                             5.2, then dropped ``cache_position`` in 5.9
+===========================  ===========================================
 
-=================================  ==================================================
-``check_model_inputs``             became a bare decorator; 5.1 split its work out
-                                   into ``merge_with_config_defaults``.
-``ROPE_INIT_FUNCTIONS["default"]`` removed; 5.6 added ``"proportional"`` as the
-                                   equivalent, but nothing fills 5.0-5.5.
-``create_causal_mask``             ``input_embeds`` -> ``inputs_embeds`` (5.2),
-                                   dropped ``cache_position`` (5.9), and grew a
-                                   required ``cache`` argument (replacing the
-                                   deprecated ``past_key_values`` alias).
-``PretrainedConfig.pad_token_id``  no longer defaulted to ``None``.
-``MimiModel.upsample`` /           became read-only properties delegating into
-``.decoder_transformer``           ``.decoder``.
-=================================  ==================================================
+Rather than pin above all of it, each helper detects what the installed release
+actually provides. Detection is by introspection, not version comparison, so
+back-ports and forks behave correctly too.
 """
 
 from __future__ import annotations
 
 import inspect
 from functools import lru_cache
-from typing import Any, Callable
 
 import torch
 from transformers.masking_utils import create_causal_mask as _create_causal_mask
@@ -53,12 +41,12 @@ from transformers.masking_utils import (
 from transformers.modeling_rope_utils import ROPE_INIT_FUNCTIONS
 
 
-def check_model_inputs() -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+def check_model_inputs():
     """Return the decorator that populates a forward's config-derived defaults.
 
-    5.0 exposed ``check_model_inputs`` as a factory (``@check_model_inputs()``);
-    5.1 split its work out into ``merge_with_config_defaults`` and kept the old
-    name as a deprecated alias. This wrapper yields a usable decorator on either.
+    5.0 exposed ``check_model_inputs``; 5.1 split its work out into
+    ``merge_with_config_defaults`` and kept the old name as a deprecated alias.
+    Calling this wrapper yields a usable decorator on either.
     """
     from transformers.utils import generic
 
@@ -68,21 +56,12 @@ def check_model_inputs() -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     return generic.check_model_inputs()
 
 
-def default_rope_parameters(
-    config: Any,
-    device: torch.device | None = None,
-    seq_len: int | None = None,
-    layer_type: str | None = None,
-    **kwargs: Any,
-) -> tuple[torch.Tensor, float]:
+def default_rope_parameters(config=None, device=None, seq_len=None, layer_type=None, **kwargs):
     """Inverse frequencies for plain, unscaled RoPE.
 
     Reproduces the 4.57.x ``"default"`` initializer, which 5.x removed from
-    ``ROPE_INIT_FUNCTIONS``. It is reimplemented here rather than aliased to
-    ``"proportional"`` so it does not depend on that entry's extra machinery
-    (``standardize_rope_params`` / ``rope_parameters``), which the vendored
-    configs -- still written against the old ``rope_scaling`` dict -- do not
-    populate.
+    ``ROPE_INIT_FUNCTIONS``. 5.6 introduced ``"proportional"`` as the equivalent,
+    but nothing fills the gap on 5.0-5.5.
     """
     base = getattr(config, "rope_theta", 10000.0)
     partial_rotary_factor = getattr(config, "partial_rotary_factor", 1.0)
@@ -94,16 +73,16 @@ def default_rope_parameters(
     return inv_freq, 1.0
 
 
-def rope_init_fn(rope_type: str) -> Callable[..., tuple[torch.Tensor, float]]:
+def rope_init_fn(rope_type: str):
     """Resolve a RoPE initializer without mutating Transformers' global registry."""
     if rope_type in ROPE_INIT_FUNCTIONS:
         return ROPE_INIT_FUNCTIONS[rope_type]
     if rope_type == "default":
-        return default_rope_parameters
+        return ROPE_INIT_FUNCTIONS.get("proportional", default_rope_parameters)
     raise KeyError(f"unknown rope_type {rope_type!r}")
 
 
-def pad_token_id_of(config: Any) -> int | None:
+def pad_token_id_of(config):
     """Return ``config.pad_token_id``, or ``None`` where the base config omits it.
 
     4.57.x's ``PretrainedConfig`` always defined this, defaulting to ``None``;
@@ -114,53 +93,36 @@ def pad_token_id_of(config: Any) -> int | None:
     return getattr(config, "pad_token_id", None)
 
 
-@lru_cache(maxsize=8)
-def _mask_signature(fn: Callable[..., Any]) -> tuple[str, str | None, bool, bool]:
-    """Introspect a mask builder's parameter names.
+@lru_cache(maxsize=4)
+def _mask_signature(fn) -> tuple[str, bool]:
+    """Return the embeddings parameter name, and whether ``cache_position`` is accepted.
 
-    Returns ``(embeds_name, cache_name, takes_cache_position, takes_position_ids)``.
-    The embeddings parameter was renamed ``input_embeds`` -> ``inputs_embeds`` in
-    5.2 and ``cache_position`` was dropped in 5.9, while the cache argument was
-    renamed ``past_key_values`` -> ``cache``; none of these can be inferred from
-    the others.
+    These moved independently: 5.0 spelled it ``input_embeds`` and 5.2 renamed it
+    to ``inputs_embeds``, while ``cache_position`` survived until 5.9. So 5.2-5.8
+    want the new name *and* a cache position, and neither axis can be inferred
+    from the other.
     """
     params = inspect.signature(fn).parameters
-    embeds_name = "inputs_embeds" if "inputs_embeds" in params else "input_embeds"
-    if "cache" in params:
-        cache_name: str | None = "cache"
-    elif "past_key_values" in params:
-        cache_name = "past_key_values"
-    else:
-        cache_name = None
-    return embeds_name, cache_name, "cache_position" in params, "position_ids" in params
+    embeds = "inputs_embeds" if "inputs_embeds" in params else "input_embeds"
+    return embeds, "cache_position" in params
 
 
-def _mask_kwargs(fn: Callable[..., Any], kwargs: dict[str, Any]) -> dict[str, Any]:
+def _mask_kwargs(fn, kwargs: dict) -> dict:
     kwargs = dict(kwargs)
     embeds = kwargs.pop("inputs_embeds", None)
-    if embeds is None:
-        embeds = kwargs.pop("input_embeds", None)
-    else:
-        kwargs.pop("input_embeds", None)
-    cache = kwargs.pop("past_key_values", None)
     cache_position = kwargs.pop("cache_position", None)
-
-    embeds_name, cache_name, takes_cache_position, takes_position_ids = _mask_signature(fn)
+    embeds_name, takes_cache_position = _mask_signature(fn)
     kwargs[embeds_name] = embeds
-    if cache_name is not None:
-        kwargs[cache_name] = cache
     if takes_cache_position:
         kwargs["cache_position"] = cache_position
-    if not takes_position_ids:
-        kwargs.pop("position_ids", None)
     return kwargs
 
 
-def create_causal_mask(**kwargs: Any) -> Any:
+def create_causal_mask(**kwargs):
     """Version-agnostic :func:`transformers.masking_utils.create_causal_mask`."""
     return _create_causal_mask(**_mask_kwargs(_create_causal_mask, kwargs))
 
 
-def create_sliding_window_causal_mask(**kwargs: Any) -> Any:
+def create_sliding_window_causal_mask(**kwargs):
     """Version-agnostic :func:`transformers.masking_utils.create_sliding_window_causal_mask`."""
     return _create_sliding_window_causal_mask(**_mask_kwargs(_create_sliding_window_causal_mask, kwargs))

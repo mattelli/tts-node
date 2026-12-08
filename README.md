@@ -120,10 +120,17 @@ InvokeAI 7.x pins `transformers>=5.10.4,<5.11`, while upstream `qwen-tts` pins
 Qwen's vendored modeling code targets Transformers' *internal* authoring API, and
 several of those internals moved during the 5.x series.
 
-This pack resolves the conflict by **vendoring** the Qwen3-TTS package and
-applying a small introspection-based compatibility shim
-(`vendor/qwen_tts/core/_compat.py`) instead of pinning Transformers. See
+This pack resolves the conflict by **vendoring** the Qwen3-TTS package from
+[`qwen-tts-compat`](https://github.com/cezarc1/qwen-tts-compat), an unofficial
+fork that adds Transformers 5.x support, instead of pinning Transformers. See
 `vendor/qwen_tts/VENDORING.md` for provenance and re-sync notes.
+
+Depending on the fork directly was tried and rejected: its metadata declares
+`torchaudio`, `sox`, `onnxruntime` and `einops` as hard dependencies (so a plain
+install pulls a torch-mismatched `torchaudio` into InvokeAI's environment), and
+installing it with `--no-deps` fails because the fork imports the 25 Hz tokenizer
+eagerly. Vendoring lets us keep the fork's fixes *and* a lazy import of the 25 Hz
+path, so the CustomVoice node needs neither.
 
 ## Development
 

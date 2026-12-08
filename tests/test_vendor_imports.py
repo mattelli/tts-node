@@ -2,8 +2,8 @@
 
 .. important::
    This test imports the vendored package, which in turn imports its runtime
-   dependencies (``librosa``, ``torchaudio``, ``einops``, ...). It therefore has
-   to run **inside the InvokeAI environment**, after
+   dependencies (``librosa``, ``soundfile``). It therefore has to run **inside
+   the InvokeAI environment**, after
 
        pip install -r requirements.txt
 
@@ -23,12 +23,12 @@ _COMPAT_PATH = Path(__file__).resolve().parent.parent / "vendor" / "qwen_tts" / 
 
 
 def _load_compat() -> ModuleType:
-    """Load `_compat` straight from its file.
+    """Load the vendored `_compat` straight from its file.
 
     Importing it as ``vendor.qwen_tts.core._compat`` would execute the package's
-    ``__init__``, which pulls in the heavy runtime dependencies. `_compat` itself
-    only needs Transformers and torch, so loading it by path keeps the shim's own
-    tests runnable outside the InvokeAI environment.
+    ``__init__``, which pulls in the runtime dependencies. `_compat` itself only
+    needs Transformers and torch, so loading it by path keeps these tests
+    runnable outside the InvokeAI environment.
     """
     spec = importlib.util.spec_from_file_location("_qwen_tts_compat_under_test", _COMPAT_PATH)
     assert spec is not None and spec.loader is not None

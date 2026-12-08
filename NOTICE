@@ -10,11 +10,20 @@ Qwen3-TTS
   Licensed under the Apache License, Version 2.0.
   Source: https://github.com/QwenLM/Qwen3-TTS
 
-  A copy of this software is vendored under `vendor/qwen_tts/` and has been
-  modified for compatibility with Transformers 5.x. The modifications are
-  concentrated in `vendor/qwen_tts/core/_compat.py` and the import sites that
-  use it. Original copyright and license headers are preserved in the vendored
-  files.
+  A copy of this software is vendored under `vendor/qwen_tts/`, taken from the
+  `qwen-tts-compat` fork and modified for compatibility with Transformers 5.x.
+  See `vendor/qwen_tts/VENDORING.md` for the exact provenance and the list of
+  changes.
 
-  A copy of the Apache License, Version 2.0 is available at:
-      http://www.apache.org/licenses/LICENSE-2.0
+qwen-tts-compat
+  Copyright (c) Cezar Cocu and contributors.
+  Licensed under the Apache License, Version 2.0.
+  Source: https://github.com/cezarc1/qwen-tts-compat
+
+  An unofficial fork of Qwen3-TTS that adds Transformers 5.x support. The
+  vendored tree in `vendor/qwen_tts/` is taken from this fork at commit
+  `eeb92abbabcd6bf416fa2aa08646e2c85fa18c60`. Original copyright and license
+  headers are preserved in the vendored files.
+
+A copy of the Apache License, Version 2.0 is available at:
+    http://www.apache.org/licenses/LICENSE-2.0
