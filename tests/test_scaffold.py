@@ -19,7 +19,6 @@ REQUIRED_FILES = [
 
 REQUIRED_PACKAGES = [
     "nodes",
-    "vendor",
     "utils",
     "tests",
 ]

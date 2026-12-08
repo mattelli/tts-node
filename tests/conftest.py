@@ -23,8 +23,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PACK_NAME = "tts_node_pack"
 
-# `vendor/`, `utils/` and `nodes/` are also importable as top-level packages when
-# the repository root is on the path, which the vendored-package tests rely on.
+# `utils/` and `nodes/` are also importable as top-level packages when the
+# repository root is on the path, which the utility tests rely on.
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 

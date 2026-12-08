@@ -1,38 +1,20 @@
 # TTS Node - Community Node for InvokeAI
 #
-# These dependencies are NOT installed automatically by InvokeAI's Custom Node
-# Manager. Install them manually, into the InvokeAI environment, from the root of
-# this node pack.
+# Task 10 moved synthesis out of Python and into the `audiocpp_cli` binary from
+# audio.cpp, so this pack no longer installs any TTS runtime dependency into
+# InvokeAI's environment. The binary and the GGUF models are downloaded by the
+# pack itself (see `utils/audiocpp.py`), and the WAV is read back with the
+# standard library.
 #
-# InvokeAI's launcher uses a uv-managed virtual environment, which has no `pip`
-# binary. Target it explicitly:
+# What the pack does rely on is already present in InvokeAI's environment:
 #
-#     VIRTUAL_ENV=/path/to/Invoke/.venv uv pip install -r requirements.txt
+#   - `numpy`            (InvokeAI depends on it; used to read the WAV back)
+#   - `huggingface_hub`  (present in InvokeAI; used by the model downloader)
+#   - `pytest`           (for the test suite)
 #
-# If your InvokeAI instead runs in a pip-based environment, activate it first and
-# use `python -m pip install -r requirements.txt`.
+# So there is nothing to install. This file is kept because InvokeAI's Custom
+# Node Manager looks for it, and to record why it is empty.
 #
-# `transformers` is already provided by InvokeAI 7.x (`transformers>=5.10.4,<5.11`).
-# The range below documents what the vendored Qwen3-TTS code is compatible with
-# and deliberately does NOT pin an exact version, so it will not fight InvokeAI's
-# own pin. See `vendor/qwen_tts/core/_compat.py` for the compatibility shim.
-transformers>=5.6,<6
-accelerate>=1.12.0
-
-# Qwen3-TTS runtime dependencies for the 12 Hz CustomVoice path.
-#
-# `librosa` is pinned below 1.0 on purpose: librosa 1.x requires numpy>=2.1, and
-# InvokeAI pins numpy<2.0.0. A bare `librosa` would resolve to 1.x and drag numpy
-# to 2.x, breaking InvokeAI. librosa 0.11 accepts numpy>=1.22.3, so it installs
-# cleanly against InvokeAI's numpy.
-librosa<1
-soundfile
-
-# Optional: only needed to load the 25 Hz tokenizer (the Base / VoiceDesign
-# voice-clone paths). The CustomVoice node does not use it, and the vendored
-# `core/__init__.py` imports the 25 Hz tokenizer lazily so these are not required
-# for the 12 Hz path. Uncomment to enable voice cloning.
-# torchaudio
-# sox
-# onnxruntime
-# einops
+# The previous backend (the vendored `qwen-tts-compat` package plus `librosa<1`
+# and `soundfile`) has been removed along with `vendor/qwen_tts/` and
+# `utils/qwen_cache.py`.
