@@ -70,8 +70,21 @@ binary. Target it explicitly:
 VIRTUAL_ENV=/path/to/Invoke/.venv uv pip install -r requirements.txt
 ```
 
-(On a standard install that is usually `~/Invoke/.venv`.) If your InvokeAI runs
-in a pip-based environment instead, activate it and use:
+(On a standard install that is usually `~/Invoke/.venv`.) If `uv` is not on your
+`PATH`, install it first:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh   # or: pipx install uv
+```
+
+A concrete example, for a pack installed at `~/Invoke/nodes/tts-node`:
+
+```bash
+cd ~/Invoke/nodes/tts-node
+VIRTUAL_ENV=~/Invoke/.venv uv pip install -r requirements.txt
+```
+
+If your InvokeAI instead runs in a pip-based environment, activate it and use:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -81,6 +94,10 @@ python -m pip install -r requirements.txt
 > Debian/Ubuntu that hits the system Python and fails with
 > `error: externally-managed-environment`, and installing into the wrong
 > environment can break InvokeAI.
+
+> A uv-managed venv has no `pip`, so `python -m pip` fails there with
+> `No module named pip`. Use the `uv pip` form above for such an environment, or
+> bootstrap pip once with `python -m ensurepip`.
 
 `requirements.txt` pins `librosa<1` deliberately: librosa 1.x requires
 numpy>=2.1, while InvokeAI pins `numpy<2.0.0`, so a bare `librosa` would drag
