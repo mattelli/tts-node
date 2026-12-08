@@ -1,7 +1,12 @@
 # Implementation Plan — TTS Node - Community Node for InvokeAI
 
-This document is the written plan for the node pack. It is kept in sync with the
-work as it lands.
+This document is the written plan for the node pack, kept in sync with the work
+as it landed.
+
+> **Status: complete.** All six tasks below are implemented and committed, one
+> commit per task. The verification line under each task is what was actually
+> run. See the "Outcome" section at the end for the final state, the bugs found
+> during implementation, and the known limitations.
 
 ## Goals
 
@@ -95,14 +100,14 @@ tests/
 
 ## Tasks (one commit each)
 
-### Task 1 — Scaffold the node pack
+### Task 1 — Scaffold the node pack ✅
 Create `requirements.txt`, `README.md` (skeleton), `NOTICE`, the package
 directories (`nodes/`, `vendor/`, `utils/`, `tests/` with `__init__.py`) and the
 root `__init__.py`; update `.gitignore`.
 - **Verify:** `tests/test_scaffold.py` asserts the files and package dirs exist.
 - **Commit:** `chore: scaffold node pack repository (layout, requirements, NOTICE)`
 
-### Task 2 — Vendor Qwen package + Transformers-5 shim
+### Task 2 — Vendor Qwen package + Transformers-5 shim ✅
 Copy upstream `main` `qwen_tts` into `vendor/qwen_tts/`; add
 `vendor/qwen_tts/core/_compat.py` (introspection-based: `check_model_inputs` ->
 `merge_with_config_defaults`, recreate the `"default"` RoPE initializer,
@@ -113,13 +118,13 @@ Apache-2.0 headers.
 - **Verify:** `tests/test_vendor_imports.py` — `from vendor.qwen_tts import Qwen3TTSModel` succeeds under the installed Transformers; the shim helpers resolve.
 - **Commit:** `feat(vendor): vendor Qwen3-TTS package with transformers-5 compatibility shim`
 
-### Task 3 — Model cache utility
+### Task 3 — Model cache utility ✅
 `utils/qwen_cache.py`: module-level cache keyed by `(path, dtype, attn)`;
 resolves `flash_attention_2` -> `sdpa` fallback when flash-attn is absent.
 - **Verify:** `tests/test_qwen_cache.py` with a stubbed loader (cache hit returns the same instance; fallback logic).
 - **Commit:** `feat(utils): add Qwen3-TTS model cache with dtype/attention resolution`
 
-### Task 4 — Node A: `Qwen3 TTS - Custom Voice`
+### Task 4 — Node A: `Qwen3 TTS - Custom Voice` ✅
 Inputs: `text` (Textarea), `speaker` (dropdown, 9), `language` (dropdown, 10 +
 Auto), `instruct` (Textarea, optional), `temperature`, `top_p`, `top_k`,
 `repetition_penalty`, `max_new_tokens`, `do_sample`, `non_streaming_mode`,
@@ -128,7 +133,7 @@ Auto), `instruct` (Textarea, optional), `temperature`, `top_p`, `top_k`,
 - **Verify:** `tests/test_qwen3_tts_node.py` with a stubbed `Qwen3TTSModel` (shape/dtype, parameter passthrough, cache use).
 - **Commit:** `feat(nodes): add Qwen3 TTS Custom Voice node`
 
-### Task 5 — Node B: `Encode Audio Latents - LTX-2`
+### Task 5 — Node B: `Encode Audio Latents - LTX-2` ✅
 Inputs: `AudioField`, `audio_vae` (`VAEField`), `vocoder` (`LTX2VocoderField`),
 `fps` (default 24). Calls `encode_audio_latents`; computes `num_frames` /
 `num_audio_latents`; trims; guards against `< 9` frames. Outputs
@@ -136,7 +141,7 @@ Inputs: `AudioField`, `audio_vae` (`VAEField`), `vocoder` (`LTX2VocoderField`),
 - **Verify:** `tests/test_ltx2_encode_audio.py` with stubbed VAE/vocoder (shape `(1, L, 128)`, 8n + 1 snapping, latent count, error path).
 - **Commit:** `feat(nodes): add LTX-2 audio-latent encode node`
 
-### Task 6 — Wire-up, docs, polish
+### Task 6 — Wire-up, docs, polish ✅
 Root `__init__.py` imports both nodes; README usage + manual-install
 instructions + license note; optional example workflow JSON.
 - **Verify:** import/schema test that both invocations register.
@@ -150,3 +155,61 @@ instructions + license note; optional example workflow JSON.
   (mirroring `tests/backend/ltx2/test_ltx2_audio_conditioning.py`), so no GPU or
   model weights are required.
 - An optional, gated integration smoke test can load the real model.
+
+## Outcome
+
+All six tasks are implemented, verified and committed — one commit per task.
+
+| Task | Commit |
+| --- | --- |
+| 1 — Scaffold | `chore: scaffold node pack repository (layout, requirements, NOTICE)` |
+| 2 — Vendor + shim | `feat(vendor): vendor Qwen3-TTS package with transformers-5 compatibility shim` |
+| 3 — Model cache | `feat(utils): add Qwen3-TTS model cache with dtype/attention resolution` |
+| 4 — Node A | `feat(nodes): add Qwen3 TTS Custom Voice node` |
+| 5 — Node B | `feat(nodes): add LTX-2 audio-latent encode node` |
+| 6 — Wire-up | `docs: wire up node pack, document usage and installation` |
+
+`python -m pytest` reports **18 passed, 14 skipped**. The skips are the tests
+that need `invokeai`; run them inside the InvokeAI environment after
+`pip install -r requirements.txt`.
+
+### Bugs found and fixed during implementation
+
+1. `.gitignore`'s `models/` rule silently excluded the vendored `core/models/`
+   package — narrowed to `/models/`.
+2. `Bottleneck` was used but not imported in Node A.
+3. `utils/qwen_cache.py` imported the vendored package absolutely
+   (`from vendor.qwen_tts import ...`). InvokeAI loads a pack as a *top-level*
+   package and does not put the pack directory on `sys.path`, so that import
+   would have failed at load time — made relative.
+4. The root `__init__.py` (required by InvokeAI) broke the whole test suite:
+   pytest's default import mode walks up from `tests/`, finds the root package
+   and imports the pack itself as a test module, which needs `invokeai`. Fixed
+   with `--confcutdir=tests` in `pytest.ini`.
+
+### Deviations from the plan
+
+- The vendored copy is upstream `main` at `022e286b` (2026-03-17), not a moving
+  target; `cli/` and `__main__.py` were dropped.
+- `rope_scaling` is left intact rather than nulled when `rope_type == "default"`:
+  the talker's `rope_scaling` carries `mrope_section`/`interleaved`, which the
+  attention code reads. The shim resolves the missing `"default"` initializer
+  instead.
+- The example workflow does **not** wire `video_output.source_audio`: that input
+  muxes a source *clip's* audio back in (it calls `context.videos.get_path` on
+  `source_video_name`), and a synthesized waveform has no source clip. The
+  `"tts"` sentinel still satisfies the required field on the conditioning object.
+
+### Known limitations
+
+- The example workflow has **not** been validated against a live InvokeAI
+  instance; its LTX-2 model fields ship blank because each install assigns its
+  own internal model IDs.
+- The vendored code is a snapshot; re-sync manually when Qwen ships upstream
+  Transformers-5 support.
+- `qwen-tts`'s runtime dependencies (librosa, torchaudio, sox, einops,
+  onnxruntime) are listed in `requirements.txt` for manual install — the Custom
+  Node Manager does not install them.
+- The Transformers-5 shim was exercised under 5.26 (package import, config
+  build, full model construction, and a decoder-transformer forward pass); the
+  InvokeAI-gated tests still need a run inside InvokeAI 7.x itself.
