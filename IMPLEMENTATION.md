@@ -10,9 +10,13 @@ as it landed.
 > competing with the generation models for VRAM, which required fixing a second
 > bug that broke CPU generation. **Task 10 replaces the transformers backend with
 > `audiocpp_cli` from [audio.cpp](https://github.com/0xShug0/audio.cpp); it is
-> developed on a branch, not on `main`.** The verification line under each task is
-> what was actually run. See the "Outcome" section at the end for the final state,
-> the bugs found during implementation, and the known limitations.
+> developed on a branch, not on `main`.** Its open points are settled (Decisions
+> 19–35) and the binary, backend mapping and a real synthesis were **verified on
+> this machine** before implementation. Task 10 has **no written plan** (Decision
+> 28): it is implemented task-by-task, asking before each commit. The verification
+> line under each task is what was actually run. See the "Outcome" section at the
+> end for the final state, the bugs found during implementation, and the known
+> limitations.
 
 ## Open bug: CPU synthesis intermittently returns NaN
 
@@ -145,6 +149,23 @@ patches are proven to work. **Resolved:** a real generation now succeeds —
 | 16 | **(Task 8)** Store the model under InvokeAI's models directory (`<models_path>/qwen3-tts/`), not the user's HF home cache. Download is automatic on first run; the node exposes a `model_dir` input (default = InvokeAI's models folder); the existing HF-cache copy is left alone. |
 | 17 | **(Task 9)** The node exposes a `device` input as a **dropdown of fixed choices** (`cpu`, `cuda:0`, `cuda:1`, …). The **default is `cpu`**, so the TTS model does not compete with the generation models for VRAM. |
 | 18 | **(Task 10)** Replace the transformers backend with **`audiocpp_cli`** (audio.cpp), driven as a subprocess. **CLI, not server** — no daemon to run. Developed on a **branch** (`main`). |
+| 19 | **(Task 10)** **One node per family**, not per model: the node handles the `qwen3_tts` family and a `model` dropdown selects one of its models, each with its own description. |
+| 20 | **(Task 10)** The node is **renamed to `qwen3_tts`** (module `nodes/qwen3_tts.py`, class `Qwen3TTSInvocation`); the old `qwen3_tts_custom_voice` type id is removed and the codebase (entry point, workflow, tests) updated. |
+| 21 | **(Task 10)** Drop `dtype` and `attn_implementation` and `non_streaming_mode`; expose a **`backend` dropdown of `cpu`/`gpu` only**; `language` uses a mapping table; `seed=0` remaps to the CLI's `--seed -1`; `max_new_tokens` is renamed `max_tokens`. (`model_dir` is later removed as an input — see Decision 34.) |
+| 22 | **(Task 10)** The node covers **CustomVoice, Base and VoiceDesign**; the selected model's variant enables/disables the relevant inputs (speaker / voice reference / design instruction). |
+| 23 | **(Task 10)** Backend mapping is **measured, not assumed**: `gpu` → `--backend vulkan --device 0` (discrete NVIDIA GPU, `Vulkan:0`), `cpu` → `--backend cpu`. No `--device` input. |
+| 24 | **(Task 10)** WAV read-back uses **stdlib `wave` + `numpy`**, not `soundfile`: the CLI writes PCM16 and `soundfile` is not in InvokeAI's venv, so using it would re-add the Python dependency goal 1 removes. |
+| 25 | **(Task 10)** The binary bundle is downloaded into **`bin/` at the repository root, git-ignored**. |
+| 26 | **(Task 10)** The `model` dropdown offers **every TTS model of the implemented family** (`qwen3_tts`), i.e. all packages `tools/model_manager_v2.py list` reports for the family, across variants and precisions. |
+| 27 | **(Task 10)** The CLI writes its WAV into a **`wav/` folder at the repository root**, and that folder is **emptied at the start of every synthesis** (the CLI needs a real file, not a pipe). |
+| 28 | **(Task 10)** **No written plan for Task 10**: implement task-by-task and ask before each commit. |
+| 29 | **(Task 10)** The `bin/` bundle is downloaded and unpacked **when the node pack is imported**, not lazily on first synthesis. |
+| 30 | **(Task 10)** Provisioning is guarded by a **file lock** in `bin/`, so two concurrent imports cannot race. |
+| 31 | **(Task 10)** Hardware detection order: **NVIDIA first, then Vulkan, else CPU** — pick the matching asset. |
+| 32 | **(Task 10)** The binary download **tracks the latest release** (queries the GitHub releases API), not a pinned version. |
+| 33 | **(Task 10)** A failed download **raises a clear error naming the URL and the target path** — no silent fallback. |
+| 34 | **(Task 10)** `model_dir` is **no longer an input**; the model location is fixed and only **shown to the user**, not configurable. |
+| 35 | **(Task 10)** Import-time provisioning is **non-fatal**: it attempts the download, logs a clear warning on failure, and only **raises when a node actually runs**. A slow or failed download must not block or break InvokeAI's startup. |
 
 ## Repository layout
 
@@ -184,6 +205,35 @@ tests/
 **Current state (Tasks 1–6):** as above, but `vendor/qwen_tts/` is the upstream
 `main` snapshot with our own `core/_compat.py` shim. Task 7 replaces it with the
 fork's tree.
+
+**Target state after Task 10** (the transformers backend is gone):
+
+```
+__init__.py                     # mandatory: imports both node classes
+requirements.txt                # no TTS runtime deps (pytest + huggingface_hub only)
+README.md
+LICENSE                         # MIT
+NOTICE                          # third-party attributions (audio.cpp, Apache-2.0)
+IMPLEMENTATION.md               # this file
+nodes/
+  __init__.py
+  audio_field.py                # custom AudioField (unchanged)
+  qwen3_tts.py                  # Node A, renamed from qwen3_tts_custom_voice.py
+  ltx2_encode_audio.py          # Node B (unchanged)
+utils/
+  __init__.py
+  audiocpp.py                   # provision the binary at import, build args, run, read WAV
+bin/                            # git-ignored: the downloaded audiocpp_cli bundle + models
+wav/                            # git-ignored: the CLI's WAV output, emptied each synthesis
+tests/
+  __init__.py
+  test_scaffold.py
+  test_audiocpp.py              # binary resolution, argument building, WAV read-back
+  test_qwen3_tts_node.py
+  test_ltx2_encode_audio.py
+```
+
+`vendor/qwen_tts/` and `utils/qwen_cache.py` are deleted by Task 10.
 
 ## Tasks (one commit each)
 
@@ -386,17 +436,19 @@ Python through transformers.
 
 **Why.** Four goals, all of which the current backend fails:
 
-1. **Stop touching havely InvokeAI's Python environment.** Today `requirements.txt`
+1. **Stop touching InvokeAI's Python environment.** Today `requirements.txt`
    installs `librosa<1` and `soundfile` into InvokeAI's venv, and the vendored
    Qwen package brings a transformers-5 shim and a fork's patches. `audiocpp_cli`
-   is a standalone C++ binary with no Python dependency. It is considerabel to add pytest,
-   or python packages to download the models from huggingface_hub.
+   is a standalone C++ binary with no Python dependency. `pytest` and
+   `huggingface_hub` are already present in InvokeAI's venv, so the pack needs no
+   new Python dependency at all.
 2. **Use small GGUF models.** Q8_0 quants: 2.82 GB for the 1.7B CustomVoice,
-   less for the 0.6B.
+   1.71 GB for the 0.6B.
 3. **Faster generation.** ggml-optimised C++ with quantised weights, against
    PyTorch on unquantised bf16/fp32.
-4. **Support several TTS models with per-model nodes.** audio.cpp has 100+ audio
-   models across families; a per-model node lets each be described in the node pack.
+4. **Support several TTS models with one node per family.** audio.cpp has 100+
+   audio models across families; a per-family node with a model dropdown lets
+   each model be described in the node pack.
 
 **Decision: use the CLI, not the server.** No daemon to run or supervise.
 
@@ -408,10 +460,51 @@ not. This is accepted behavior, it also allow to automatically free the memory.
 
 - **License: Apache-2.0** (ShugoAI LLC) — permissive.
 - **Prebuilt binaries exist** — no build needed. Ubuntu x64 assets include
-  `cpu`, `cpu-portable`, `cuda12.8-colab`, `vulkan`, `rocm`; plus matching
-  `cudart` archives for CUDA. Latest release at the time of writing: **v0.9.7**.
-  This machine: RTX 5070 Ti, driver 620.73.04, CUDA 13.0, glibc 2.43 → the
-  **cuda13.3** build is the likely match.
+  `cpu`, `cpu-portable`, `cuda12.8-colab`, `vulkan`, `vulkan-portable`, `rocm`;
+  plus matching `cudart`/`lib` archives. Latest release at the time of writing:
+  **v0.9.8**.
+- **The Linux CUDA prebuilt does not run on this machine.** This GPU is an RTX
+  5070 Ti = **compute capability 12.0 (Blackwell)** (`nvidia-smi` → `compute_cap
+  12.0`). The only Ubuntu CUDA asset in every release is
+  `…-cuda12.8-colab`, and its CI builds it with
+  `-DCMAKE_CUDA_ARCHITECTURES=75;80;86;89;90` — **no `120`, no PTX** — so it
+  fails with "no kernel image available". The `cuda13.3` build the earlier plan
+  named exists **only for Windows** (Linux ships `cuda13.3` as `cudart`/`lib`
+  archives, not a CLI). GPU options are therefore: **(a)** the **Vulkan
+  portable** prebuilt (arch-independent, works on Blackwell through the NVIDIA
+  Vulkan ICD, which is present), or **(b)** build CUDA from source with
+  `-DCMAKE_CUDA_ARCHITECTURES=120a`, or **(c)** CPU only.
+- **`audiocpp_model_manager` is not shipped in the Linux bundles.** The Linux
+  `bin` bundles stage only `LICENSE`, `tools/` and `model_specs/`; the native
+  manager is built for Windows and the colab server only. Model download on
+  Linux therefore uses the bundled `tools/model_manager_v2.py` (pure Python 3,
+  no third-party packages) or `huggingface_hub` directly.
+
+**Verified on this machine (v0.9.8 `vulkan-portable`, real runs):**
+
+- The bundle unpacks to `audiocpp_cli`, `audiocpp_gguf`, `audiocpp_server`,
+  `libggml*.so` and `model_specs/` — **no `audiocpp_model_manager`**, confirming
+  the point above. `ldd` reports no missing libraries.
+- `--list-devices` reports three devices: `Vulkan:0` = **NVIDIA RTX 5070 Ti**
+  (type `gpu`), `Vulkan:1` = the AMD iGPU, `CPU:0`. So **`gpu` → `--backend
+  vulkan --device 0`** and **`cpu` → `--backend cpu`** (no `--device`). This is
+  measured, not assumed.
+- `--list-loaders` lists `qwen3_tts: tts, clon, vdes` — all three variants are
+  compiled into the prebuilt binary.
+- `tools/model_manager_v2.py install qwen3_tts_0_6b_customvoice_q8_0 --models-root
+  models` downloaded the 1.71 GB GGUF successfully.
+- **Real synthesis succeeds on both backends**, 24 kHz mono PCM16 WAV:
+  CPU RTF **0.67** (2.3 s wall for 3.4 s audio); Vulkan RTF **0.17** warm
+  (0.32 s) but **0.87** on the first run, which pays one-off shader compilation.
+  So the GPU path is real and ~7× faster once warm.
+- `--language`, `--instruct`, `--seed -1` and `--max-tokens` all accepted.
+- The GGUF carries its spec, so the CLI runs **from any working directory** — the
+  pack need not ship `model_specs/`.
+- Requesting `--backend cuda` on this build fails cleanly: *"CUDA backend
+  requested but it is not registered in this build"*.
+- **`soundfile` is not installed in InvokeAI's venv.** Using it for WAV read-back
+  would add exactly the kind of Python dependency goal 1 removes; the CLI writes
+  plain PCM16, which stdlib `wave` + `numpy` reads with zero new dependencies.
 - **CLI shape** for CustomVoice:
   ```bash
   audiocpp_cli --task tts --family qwen3_tts \
@@ -423,33 +516,98 @@ not. This is accepted behavior, it also allow to automatically free the memory.
   --instruct --language --max-tokens --temperature --top-k --top-p
   --repetition-penalty --do-sample --seed --out --out-dir --metrics`.
   `--request-option voice_id=Vivian` is the newer spelling of `--speaker`.
-- **Model packages** are declared in `model_specs/*.json` and installed with
-  `audiocpp_model_manager install <package-id> --models-root <dir>`, e.g.
-  `qwen3_tts_0_6b_customvoice_q8_0`.
+  `--seed -1` means a fresh random seed (the node's `seed=0` maps onto it).
+- **Model packages** are declared in `model_specs/*.json`, e.g.
+  `qwen3_tts_0_6b_customvoice_q8_0` (1.71 GB, repo `estebanstifli/audio.cpp-gguf`)
+  and `qwen3_tts_1_7b_customvoice_q8_0` (2.82 GB, repo
+  `audio-cpp/audio.cpp-gguf`); both are non-gated.
+- **The three variants** are the same `qwen3_tts` family and the same 12 Hz
+  architecture; they differ only in how the voice is chosen:
+  - **CustomVoice** — a packaged speaker id (`--speaker Vivian`) plus an optional
+    style `--instruct`. 1.7B and 0.6B.
+  - **Base** — voice cloning from a reference WAV (`--voice-ref` plus
+    `--reference-text`, or `x_vector_only_mode=true` to drop the transcript).
+    1.7B and 0.6B.
+  - **VoiceDesign** — the voice is described in words (`--task vdes --instruct
+    "A warm adult narrator"`). **1.7B only.**
+  Each GGUF is built for exactly one variant (the variant is read from the
+  checkpoint's `config.json`), so the selected model decides which CLI arguments
+  are valid.
 
 **Implementation details:**
 
-1. **Binary acquisition.** The pack cannot ship a ~234 MB binary in git. Options:
-   (a) download the release asset on first use, `binary_path` shall be located into the tts-node 
-   repository and shall be git ignored. 
-   The binary shall be downloaded according the operative system only Linux supported  (windows, mac not supported yet) 
-   and acording to the hardware available (check if GPU is installed).
-2. **Model acquisition.** downloaded by means of `audiocpp_model_manager`, 
-   and let the node accept a local model directory.
-3. **Backend/device selection.** The CLI takes `--backend {cpu,cuda,vulkan,...}`
-   and `--device N`. The node's existing `device` input maps onto this.
-4. **Per-model node (goal 4).** Each node handle one tts family model.
-   A `model` dropdown that selects the allowed models of a family model each carrying its own description.
-5. **What happens to the vendored tree.** If the CLI
-   replaces the backend, `vendor/qwen_tts/`, `utils/qwen_cache.py` and the
-   `librosa`/`soundfile` dependencies all go. The `Encode Audio Latents - LTX-2`
-   node is untouched (it uses InvokeAI's own models).
+1. **Binary acquisition.** The pack cannot ship a ~234 MB binary in git, so the
+   binary is downloaded **when the node pack is imported** into a git-ignored
+   `bin/` at the repository root. The download **tracks the latest release**
+   (queried from the GitHub releases API), is **Linux only** (Windows and macOS
+   are not supported yet), and picks the asset by hardware in this order:
+   **NVIDIA → Vulkan → CPU**. A GPU machine gets the `vulkan-portable` asset
+   (arch-independent, so it also covers Blackwell, which the `cuda12.8-colab`
+   asset does not; **verified working here**); a CPU-only machine gets
+   `cpu-portable` (not `cpu`, which is native-CPU-optimised on the CI runner).
+   The whole bundle must be unpacked, not just the executable: the CLI needs its
+   sibling `libggml*.so` files (`libggml-cpu-*.so` are selected per CPU), and the
+   bundle also carries `tools/model_manager_v2.py` and `model_specs/`, which the
+   model download needs. The first Vulkan run compiles shaders (RTF 0.87 vs 0.17
+   warm). Provisioning is guarded by a **file lock** in `bin/`, so two concurrent
+   imports cannot race; a failed download **raises a clear error naming the URL
+   and the target path**, with no silent fallback. Crucially, import-time
+   provisioning is **non-fatal** (Decision 35): a slow or failed download must
+   not block or break InvokeAI's startup, so the import attempt logs a clear
+   warning on failure and the error is only raised when a node actually runs.
+2. **Model acquisition.** Downloaded with the bundled `tools/model_manager_v2.py`
+   (pure Python 3, no third-party packages) or `huggingface_hub` — **not**
+   `audiocpp_model_manager`, which the Linux bundles do not ship. The `model`
+   dropdown offers **every TTS model of the implemented family** (`qwen3_tts`),
+   i.e. all packages `tools/model_manager_v2.py list` reports for the family.
+   The model location is **fixed** (`bin/models/`) and only **shown to the user**;
+   `model_dir` is no longer an input.
+3. **Backend selection.** The node exposes a `backend` dropdown of **`cpu`** and
+   **`gpu`** only. Verified on this machine: **`gpu` → `--backend vulkan
+   --device 0`** (picks the discrete NVIDIA RTX 5070 Ti, `Vulkan:0`) and
+   **`cpu` → `--backend cpu`** (no `--device`). `--device` is not exposed as an
+   input; the mapping is fixed.
+4. **One node per family, model dropdown.** The node handles the `qwen3_tts`
+   family; a `model` dropdown selects one of the family's models, each carrying
+   its own description. The selected model decides which settings are shown
+   (see 6).
+5. **What happens to the vendored tree.** If the CLI replaces the backend,
+   `vendor/qwen_tts/`, `utils/qwen_cache.py` and the `librosa`/`soundfile`
+   dependencies all go. The `Encode Audio Latents - LTX-2` node is untouched (it
+   uses InvokeAI's own models).
+6. **Variant-dependent inputs.** The node covers **CustomVoice, Base and
+   VoiceDesign**. The selected model's variant enables/disables inputs:
+   - **CustomVoice** — `speaker` (9 packaged ids) and optional `instruct`.
+   - **Base** — `voice_ref` (reference WAV) and `reference_text` (optional when
+     `x_vector_only_mode` is on).
+   - **VoiceDesign** — `instruct` (the voice description); no speaker, no
+     reference audio.
+   Inputs that no longer apply are dropped outright: `dtype` and
+   `attn_implementation` (quantisation is baked into the GGUF; there is no
+   PyTorch), and `non_streaming_mode` (the CLI is offline by default).
+   `max_new_tokens` is renamed to `max_tokens` (CLI `--max-tokens`); `language`
+   goes through a mapping table (the dropdown's `Auto`/`English`/… to the CLI's
+   language codes); `seed=0` maps to the CLI's `--seed -1` (fresh random seed).
+   `model_dir` is **removed as an input** (Decision 34): the model location is
+   fixed at `bin/models/` and only surfaced to the user as information.
+7. **WAV handoff.** The CLI needs a real file, not a pipe, so it writes into a
+   **`wav/` folder at the repository root**; the node **empties that folder at
+   the start of every synthesis** before invoking the CLI, then reads the WAV
+   back with stdlib `wave` + `numpy` (PCM16, zero new dependencies).
 
-**Work (outline, to be detailed once the open points are settled):**
-- Add `utils/audiocpp.py`: locate the binary, build the argument list, run it,
-  read the WAV back, surface errors.
+**Work (outline; the open points are settled — see Decisions 19–35):**
+- Add `utils/audiocpp.py`: provision the binary into git-ignored `bin/` at pack
+  import (latest release, NVIDIA → Vulkan → CPU asset, file-locked, non-fatal
+  with a clear warning on failure, the error raised only when a node runs),
+  build the argument list, run it, read the WAV back from `wav/` with stdlib
+  `wave` + `numpy`, surface errors.
 - Rewrite the node to use it; keep the `AudioField` output contract so the
   LTX-2 encode node is unaffected.
+- **Rename the node to `qwen3_tts`** (type id `qwen3_tts`, module
+  `nodes/qwen3_tts.py`, class `Qwen3TTSInvocation`) and update the codebase
+  accordingly: the pack entry point, the example workflow, and the tests. The
+  old `qwen3_tts_custom_voice` type id is removed, so workflows saved against it
+  no longer resolve.
 - Remove the vendored tree and the now-unneeded dependencies.
 - Update the README, `NOTICE`, and the example workflow.
 - The existing node shall be removed.

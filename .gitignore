@@ -45,6 +45,12 @@ dist/
 # `core/models/` package that must be tracked.
 /models/
 
+# Task 10: the downloaded audiocpp_cli bundle and the CLI's WAV output.
+# `bin/` holds the ~234 MB binary plus its libggml*.so and the GGUF models;
+# `wav/` is the CLI's scratch output, emptied at the start of every synthesis.
+/bin/
+/wav/
+
 # Python tooling caches
 .pytest_cache/
 .ruff_cache/
