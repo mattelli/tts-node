@@ -892,13 +892,25 @@
         "nodePack": "tts-node",
         "label": "",
         "notes": "Synthesizes the soundtrack. Its length decides the run's: the waveform is encoded at 25 latents/s and the frame count snapped DOWN to the 8n+1 grid.",
-        "type": "qwen3_tts_custom_voice",
+        "type": "qwen3_tts",
         "inputs": {
           "text": {
             "name": "text",
             "label": "Text",
             "description": "",
             "value": "A woman sings softly to the camera."
+          },
+          "model": {
+            "name": "model",
+            "label": "Model",
+            "description": "",
+            "value": "qwen3_tts_0_6b_customvoice_q8_0"
+          },
+          "backend": {
+            "name": "backend",
+            "label": "Backend",
+            "description": "",
+            "value": "cpu"
           },
           "speaker": {
             "name": "speaker",
@@ -917,24 +929,6 @@
             "label": "Style Instruction",
             "description": "",
             "value": ""
-          },
-          "model_path": {
-            "name": "model_path",
-            "label": "Model Path",
-            "description": "",
-            "value": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
-          },
-          "dtype": {
-            "name": "dtype",
-            "label": "Dtype",
-            "description": "",
-            "value": "bfloat16"
-          },
-          "attn_implementation": {
-            "name": "attn_implementation",
-            "label": "Attention",
-            "description": "",
-            "value": "flash_attention_2"
           },
           "do_sample": {
             "name": "do_sample",
@@ -966,17 +960,11 @@
             "description": "",
             "value": 1.05
           },
-          "max_new_tokens": {
-            "name": "max_new_tokens",
-            "label": "Max New Tokens",
+          "max_tokens": {
+            "name": "max_tokens",
+            "label": "Max Tokens",
             "description": "",
-            "value": 8192
-          },
-          "non_streaming_mode": {
-            "name": "non_streaming_mode",
-            "label": "Non-Streaming Mode",
-            "description": "",
-            "value": true
+            "value": 2048
           },
           "seed": {
             "name": "seed",

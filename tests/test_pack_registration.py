@@ -39,7 +39,7 @@ def test_the_pack_entry_point_registers_both_nodes() -> None:
     entry_point = Path(__file__).resolve().parent.parent / "__init__.py"
     exec(compile(entry_point.read_text(), str(entry_point), "exec"), vars(importlib.import_module("tts_node_pack")))
 
-    assert InvocationRegistry.get_invocation_for_type("qwen3_tts_custom_voice") is not None
+    assert InvocationRegistry.get_invocation_for_type("qwen3_tts") is not None
     assert InvocationRegistry.get_invocation_for_type("ltx2_encode_audio") is not None
 
 
@@ -65,5 +65,5 @@ def test_the_shipped_workflow_is_well_formed() -> None:
             assert node_id in node_ids, f"form field names missing node {node_id}"
 
     # The two nodes this pack contributes must be present.
-    assert "qwen3_tts_custom_voice" in {node["data"].get("type") for node in workflow["nodes"]}
+    assert "qwen3_tts" in {node["data"].get("type") for node in workflow["nodes"]}
     assert "ltx2_encode_audio" in {node["data"].get("type") for node in workflow["nodes"]}
