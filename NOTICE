@@ -1,0 +1,20 @@
+TTS Node - Community Node for InvokeAI
+Copyright (c) 2026 mattelli (mattellian@tiscali.it)
+
+--------------------------------------------------------------------------
+Third-party software
+--------------------------------------------------------------------------
+
+Qwen3-TTS
+  Copyright 2026 The Alibaba Qwen team.
+  Licensed under the Apache License, Version 2.0.
+  Source: https://github.com/QwenLM/Qwen3-TTS
+
+  A copy of this software is vendored under `vendor/qwen_tts/` and has been
+  modified for compatibility with Transformers 5.x. The modifications are
+  concentrated in `vendor/qwen_tts/core/_compat.py` and the import sites that
+  use it. Original copyright and license headers are preserved in the vendored
+  files.
+
+  A copy of the Apache License, Version 2.0 is available at:
+      http://www.apache.org/licenses/LICENSE-2.0

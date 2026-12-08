@@ -1,0 +1,22 @@
+# TTS Node - Community Node for InvokeAI
+#
+# These dependencies are NOT installed automatically by InvokeAI's Custom Node
+# Manager. Install them manually, inside the InvokeAI environment, from the root
+# of this node pack:
+#
+#     pip install -r requirements.txt
+#
+# `transformers` is already provided by InvokeAI 7.x (`transformers>=5.10.4,<5.11`).
+# The range below documents what the vendored Qwen3-TTS code is compatible with
+# and deliberately does NOT pin an exact version, so it will not fight InvokeAI's
+# own pin. See `vendor/qwen_tts/core/_compat.py` for the compatibility shim.
+transformers>=5.6,<6
+accelerate>=1.12.0
+
+# Qwen3-TTS runtime dependencies (mirrors upstream `qwen-tts`, minus `gradio`).
+librosa
+torchaudio
+soundfile
+sox
+onnxruntime
+einops
