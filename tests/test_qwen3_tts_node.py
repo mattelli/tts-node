@@ -27,7 +27,7 @@ def test_the_node_registers_with_a_unique_type() -> None:
     from tts_node_pack.nodes.qwen3_tts_custom_voice import Qwen3TTSCustomVoiceInvocation
 
     assert Qwen3TTSCustomVoiceInvocation.get_type() == "qwen3_tts_custom_voice"
-    assert InvocationRegistry.get_invocation("qwen3_tts_custom_voice") is Qwen3TTSCustomVoiceInvocation
+    assert InvocationRegistry.get_invocation_for_type("qwen3_tts_custom_voice") is Qwen3TTSCustomVoiceInvocation
 
 
 @requires_invokeai

@@ -25,16 +25,22 @@ def test_the_pack_entry_point_registers_both_nodes() -> None:
     """Loading the pack's ``__init__`` must register both invocations.
 
     The pack is loaded the way InvokeAI loads it: as a top-level package whose
-    ``__path__`` is the repository root.
+    ``__path__`` is the repository root. ``conftest`` registers that package but
+    deliberately does not execute its ``__init__`` (which needs ``invokeai``), so
+    this test executes it here.
     """
     import importlib
+    from pathlib import Path
 
     from invokeai.app.invocations.baseinvocation import InvocationRegistry
 
+    # Run the pack's real entry point, which is what InvokeAI executes on load.
     importlib.import_module("tts_node_pack")
+    entry_point = Path(__file__).resolve().parent.parent / "__init__.py"
+    exec(compile(entry_point.read_text(), str(entry_point), "exec"), vars(importlib.import_module("tts_node_pack")))
 
-    assert InvocationRegistry.get_invocation("qwen3_tts_custom_voice") is not None
-    assert InvocationRegistry.get_invocation("ltx2_encode_audio") is not None
+    assert InvocationRegistry.get_invocation_for_type("qwen3_tts_custom_voice") is not None
+    assert InvocationRegistry.get_invocation_for_type("ltx2_encode_audio") is not None
 
 
 def test_the_shipped_workflow_is_well_formed() -> None:

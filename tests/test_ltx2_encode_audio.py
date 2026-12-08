@@ -22,12 +22,22 @@ requires_invokeai = pytest.mark.skipif(
 )
 
 if importlib.util.find_spec("invokeai") is not None:
-    from invokeai.backend.model_manager.taxonomy import BaseModelType
+    from invokeai.app.invocations.model import LTX2VocoderField, ModelIdentifierField, VAEField
+    from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 else:  # pragma: no cover - only reached outside the InvokeAI environment
 
     class BaseModelType:  # type: ignore[no-redef]
         LTX2 = "ltx2"
         StableDiffusion1 = "sd1"
+
+    LTX2VocoderField = VAEField = ModelIdentifierField = ModelFormat = ModelType = None  # type: ignore[assignment]
+
+
+def _identifier(key: str) -> "ModelIdentifierField":
+    """A model identifier the node's VAEField / LTX2VocoderField accept."""
+    return ModelIdentifierField(
+        key=key, hash="hash", name=key, base=BaseModelType.LTX2, type=ModelType.VAE, format=ModelFormat.Diffusers
+    )
 
 # The audio stream's geometry, from the released LTX-2 constants.
 LATENTS_PER_SECOND = 25
@@ -43,7 +53,7 @@ def test_the_node_registers_with_a_unique_type() -> None:
     from tts_node_pack.nodes.ltx2_encode_audio import LTX2EncodeAudioInvocation
 
     assert LTX2EncodeAudioInvocation.get_type() == "ltx2_encode_audio"
-    assert InvocationRegistry.get_invocation("ltx2_encode_audio") is LTX2EncodeAudioInvocation
+    assert InvocationRegistry.get_invocation_for_type("ltx2_encode_audio") is LTX2EncodeAudioInvocation
 
 
 def _packed_latents(num_latents: int) -> torch.Tensor:
@@ -101,8 +111,8 @@ def test_the_node_encodes_a_waveform_into_an_audio_conditioning_field(monkeypatc
     node = LTX2EncodeAudioInvocation(
         id="enc",
         audio=AudioField(tensor_name="waveform", sample_rate=24000),
-        audio_vae=SimpleNamespace(vae="vae"),
-        vocoder=SimpleNamespace(vocoder="vocoder"),
+        audio_vae=VAEField(vae=_identifier("audio_vae")),
+        vocoder=LTX2VocoderField(vocoder=_identifier("vocoder")),
         fps=24.0,
     )
     output = node.invoke(context)
@@ -158,8 +168,8 @@ def test_a_too_short_waveform_is_refused(monkeypatch: pytest.MonkeyPatch) -> Non
     node = LTX2EncodeAudioInvocation(
         id="enc",
         audio=AudioField(tensor_name="waveform", sample_rate=24000),
-        audio_vae=SimpleNamespace(vae="vae"),
-        vocoder=SimpleNamespace(vocoder="vocoder"),
+        audio_vae=VAEField(vae=_identifier("audio_vae")),
+        vocoder=LTX2VocoderField(vocoder=_identifier("vocoder")),
         fps=24.0,
     )
     with pytest.raises(ValueError, match="under one frame group"):
@@ -187,8 +197,8 @@ def test_a_non_ltx2_audio_vae_is_refused() -> None:
     node = LTX2EncodeAudioInvocation(
         id="enc",
         audio=AudioField(tensor_name="waveform", sample_rate=24000),
-        audio_vae=SimpleNamespace(vae="vae"),
-        vocoder=SimpleNamespace(vocoder="vocoder"),
+        audio_vae=VAEField(vae=_identifier("audio_vae")),
+        vocoder=LTX2VocoderField(vocoder=_identifier("vocoder")),
     )
     with pytest.raises(ValueError, match="Expected an LTX-2 audio VAE"):
         node.invoke(context)

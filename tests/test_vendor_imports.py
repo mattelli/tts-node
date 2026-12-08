@@ -178,6 +178,8 @@ def test_model_constructs_under_transformers_5() -> None:
             "num_attention_heads": 4,
             "num_key_value_heads": 4,
             "head_dim": 16,
+            "text_vocab_size": 128,
+            "vocab_size": 64,
             "spk_id": {"vivian": 3065},
             "codec_language_id": {"chinese": 2055},
         },
