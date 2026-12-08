@@ -20,7 +20,7 @@ import sys
 import types
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent
+REPO_ROOT = Path(__file__).resolve().parent.parent
 PACK_NAME = "tts_node_pack"
 
 # `vendor/`, `utils/` and `nodes/` are also importable as top-level packages when
