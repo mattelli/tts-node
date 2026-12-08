@@ -1,4 +1,4 @@
-"""Tests for the Qwen3-TTS model cache.
+"""Tests for the Qwen3-TTS model cache and model-directory resolution.
 
 These use a stubbed loader, so they need neither the vendored package's runtime
 dependencies nor a GPU and run anywhere.
@@ -17,6 +17,18 @@ def _clear_cache() -> None:
     qwen_cache.clear_cache()
     yield
     qwen_cache.clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def _no_model_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the cache tests off the network.
+
+    Inside InvokeAI, ``default_model_dir()`` resolves to a real directory, so a
+    test that loads ``"some/repo"`` would try to download it. These tests are
+    about the cache, not the download, so the resolution is neutralised; the
+    resolution itself is covered by the model-directory tests below.
+    """
+    monkeypatch.setattr(qwen_cache, "default_model_dir", lambda: None)
 
 
 class _RecordingLoader:
@@ -96,3 +108,113 @@ def test_clear_cache_forces_a_reload() -> None:
 
     assert first is not second
     assert len(loader.calls) == 2
+
+
+# --- model-directory resolution (Task 8) ---------------------------------------
+
+
+def test_resolve_model_dir_prefers_an_explicit_directory() -> None:
+    assert qwen_cache.resolve_model_dir("/some/where") == "/some/where"
+
+
+def test_resolve_model_dir_falls_back_to_invokeais_models_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(qwen_cache, "default_model_dir", lambda: "/models/qwen3-tts")
+    assert qwen_cache.resolve_model_dir(None) == "/models/qwen3-tts"
+    assert qwen_cache.resolve_model_dir("") == "/models/qwen3-tts"
+
+
+def test_default_model_dir_is_under_invokeais_models_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default destination is `<models_path>/qwen3-tts`."""
+    import sys
+    import types
+    from pathlib import Path
+
+    # Bypass the autouse fixture: this test is about the real resolution.
+    monkeypatch.undo()
+    monkeypatch.setattr(qwen_cache, "default_model_dir", qwen_cache.default_model_dir, raising=False)
+
+    fake_config = types.ModuleType("invokeai.app.services.config.config_default")
+
+    class _Config:
+        models_path = Path("/home/user/Invoke/models")
+
+    fake_config.InvokeAIAppConfig = _Config
+    monkeypatch.setitem(sys.modules, "invokeai.app.services.config.config_default", fake_config)
+
+    assert qwen_cache.default_model_dir() == "/home/user/Invoke/models/qwen3-tts"
+
+
+def test_default_model_dir_is_none_without_invokeai(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Outside InvokeAI the config import fails, so the HF cache is used."""
+    import sys
+
+    monkeypatch.undo()
+    monkeypatch.setattr(qwen_cache, "default_model_dir", qwen_cache.default_model_dir, raising=False)
+    monkeypatch.setitem(sys.modules, "invokeai.app.services.config.config_default", None)
+    assert qwen_cache.default_model_dir() is None
+
+
+def test_a_local_model_path_is_used_as_is(tmp_path) -> None:
+    """Decision 12: an explicit local directory always wins over model_dir."""
+    local = tmp_path / "my-model"
+    local.mkdir()
+    assert qwen_cache.ensure_model(str(local), "/some/other/dir") == str(local)
+
+
+def test_a_repo_id_is_downloaded_into_model_dir(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """A repo id is fetched into `<model_dir>/<repo-name>` and that path is returned."""
+    import huggingface_hub
+
+    calls: list[dict] = []
+
+    def _fake_snapshot_download(**kwargs: object) -> str:
+        calls.append(kwargs)
+        return str(tmp_path)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", _fake_snapshot_download)
+
+    result = qwen_cache.ensure_model("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", str(tmp_path))
+    assert result == str(tmp_path / "Qwen3-TTS-12Hz-1.7B-CustomVoice")
+    assert calls[0]["repo_id"] == "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+    assert calls[0]["local_dir"] == result
+
+
+def test_an_already_downloaded_model_is_not_downloaded_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """A second run reuses the directory rather than re-fetching it."""
+    import huggingface_hub
+
+    existing = tmp_path / "Qwen3-TTS-12Hz-1.7B-CustomVoice"
+    existing.mkdir()
+
+    def _fail(**kwargs: object) -> str:
+        raise AssertionError("snapshot_download should not be called for an existing directory")
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", _fail)
+
+    assert qwen_cache.ensure_model("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", str(tmp_path)) == str(existing)
+
+
+def test_ensure_model_without_a_model_dir_returns_the_repo_id() -> None:
+    """With no model_dir the repo id passes through, so the HF cache is used."""
+    assert qwen_cache.ensure_model("some/repo", None) == "some/repo"
+
+
+def test_load_model_loads_from_the_resolved_path(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """The loader receives the resolved local path, not the repo id."""
+    import huggingface_hub
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda **kw: str(tmp_path))
+    loader = _RecordingLoader()
+
+    qwen_cache.load_model(
+        "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+        dtype="float32",
+        device="cpu",
+        model_dir=str(tmp_path),
+        loader=loader,
+    )
+
+    loaded_path, _ = loader.calls[0]
+    assert loaded_path == str(tmp_path / "Qwen3-TTS-12Hz-1.7B-CustomVoice")

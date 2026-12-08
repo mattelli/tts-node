@@ -103,6 +103,12 @@ class Qwen3TTSCustomVoiceInvocation(BaseInvocation):
         default="Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
         description="A Hugging Face repo id or a local directory holding the model.",
     )
+    model_dir: str = InputField(
+        default="",
+        description="Directory to download the model into when 'model_path' is a repo id. "
+        "Leave empty for InvokeAI's models folder (<models_path>/qwen3-tts). "
+        "Ignored when 'model_path' is a local directory.",
+    )
     dtype: QWEN3_TTS_DTYPES = InputField(
         default="bfloat16",
         description="Precision to load the model in. bfloat16 is recommended.",
@@ -136,6 +142,7 @@ class Qwen3TTSCustomVoiceInvocation(BaseInvocation):
             self.model_path,
             dtype=self.dtype,
             attn_implementation=self.attn_implementation,
+            model_dir=self.model_dir or None,
         )
 
         if self.seed:

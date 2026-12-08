@@ -19,6 +19,7 @@ optional natural-language style instruction.
 | `language` | The text's language, or `Auto` (dropdown). |
 | `instruct` | Optional style instruction, e.g. `speak angrily`. Empty for the voice's default delivery. |
 | `model_path` | A Hugging Face repo id or a local directory. Defaults to `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`. |
+| `model_dir` | Where to download the model when `model_path` is a repo id. Empty (default) = InvokeAI's models folder, `<models_path>/qwen3-tts`. Ignored when `model_path` is a local directory. |
 | `dtype` | `bfloat16` (default), `float16` or `float32`. |
 | `attn_implementation` | `flash_attention_2` (default), `sdpa` or `eager`. Falls back to `sdpa` when flash-attn is not installed. |
 | `do_sample`, `temperature`, `top_p`, `top_k`, `repetition_penalty`, `max_new_tokens`, `non_streaming_mode`, `seed` | The model's generation parameters. |
@@ -103,8 +104,12 @@ python -m pip install -r requirements.txt
 numpy>=2.1, while InvokeAI pins `numpy<2.0.0`, so a bare `librosa` would drag
 numpy to 2.x and break InvokeAI.
 
-The Qwen3-TTS weights are downloaded on first use (or point `model_path` at a
-local directory you have already downloaded).
+The Qwen3-TTS weights are downloaded on first use. By default they go into
+InvokeAI's models directory, `<models_path>/qwen3-tts/<model-name>/` (usually
+`~/Invoke/models/qwen3-tts/`), so they are visible to InvokeAI's disk management.
+Set the node's **Model Directory** input to choose a different location, or point
+**Model Path** at a local directory you have already downloaded (a local path is
+used as-is and ignores Model Directory).
 
 ### Optional: voice cloning (25 Hz tokenizer)
 

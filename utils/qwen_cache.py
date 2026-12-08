@@ -4,6 +4,11 @@ Loading the 1.7B model is expensive, and an InvokeAI workflow may run the TTS
 node many times with the same settings. The model is therefore loaded once per
 ``(model_path, dtype, attention, device)`` combination and reused.
 
+The module also resolves *where* a repo id is downloaded: by default into
+InvokeAI's models directory (``<models_path>/qwen3-tts``) rather than the user's
+Hugging Face home cache, so the model is visible to InvokeAI's disk management.
+A local ``model_path`` is used as-is.
+
 Nothing here imports the vendored Qwen package or InvokeAI at module scope, so
 the cache can be imported (and unit-tested) without either; the heavy imports
 happen lazily inside the functions that need them.
@@ -89,12 +94,70 @@ def _default_loader(model_path: str, **kwargs: Any) -> Any:
     return Qwen3TTSModel.from_pretrained(model_path, **kwargs)
 
 
+def default_model_dir() -> str | None:
+    """InvokeAI's models directory, under which this pack stores its models.
+
+    Returns ``<models_path>/qwen3-tts``, or ``None`` when InvokeAI's config is not
+    available (outside InvokeAI, or a config that cannot be read). The caller
+    falls back to the Hugging Face cache in that case.
+    """
+    try:
+        from invokeai.app.services.config.config_default import InvokeAIAppConfig
+
+        models_path = InvokeAIAppConfig().models_path
+    except Exception:
+        return None
+    return str(models_path / "qwen3-tts")
+
+
+def resolve_model_dir(model_dir: str | None) -> str | None:
+    """The directory to download the model into, or ``None`` to use the HF cache.
+
+    An explicit ``model_dir`` wins; otherwise InvokeAI's models directory is used.
+    """
+    if model_dir:
+        return model_dir
+    return default_model_dir()
+
+
+def _is_local_dir(model_path: str) -> bool:
+    """Whether ``model_path`` names an existing directory rather than a repo id."""
+    from pathlib import Path
+
+    return Path(model_path).is_dir()
+
+
+def ensure_model(model_path: str, model_dir: str | None) -> str:
+    """Return the path to load ``model_path`` from, downloading it first if needed.
+
+    A local directory is returned unchanged (decision 12: an explicit local path
+    always wins). A repo id is downloaded into ``model_dir`` -- a plain directory
+    rather than the content-addressed HF cache -- and the local path is returned.
+    When ``model_dir`` is ``None`` the repo id is returned unchanged, so
+    ``from_pretrained`` uses the Hugging Face cache as before.
+    """
+    if _is_local_dir(model_path) or not model_dir:
+        return model_path
+
+    from pathlib import Path
+
+    from huggingface_hub import snapshot_download
+
+    # The repo id's last segment names the model, e.g.
+    # "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice" -> "Qwen3-TTS-12Hz-1.7B-CustomVoice".
+    destination = Path(model_dir) / model_path.rstrip("/").split("/")[-1]
+    if not destination.exists():
+        snapshot_download(repo_id=model_path, local_dir=str(destination))
+    return str(destination)
+
+
 def load_model(
     model_path: str,
     *,
     dtype: str = "bfloat16",
     attn_implementation: str = "flash_attention_2",
     device: str | None = None,
+    model_dir: str | None = None,
     loader: Loader | None = None,
 ) -> Any:
     """Return a cached Qwen3-TTS model, loading it on first use.
@@ -105,6 +168,9 @@ def load_model(
         attn_implementation: The requested attention backend; ``flash_attention_2``
             degrades to ``sdpa`` when flash-attn is unavailable.
         device: The device to load onto; resolved by :func:`default_device` when omitted.
+        model_dir: Where to download a repo id. Defaults to InvokeAI's models
+            directory (``<models_path>/qwen3-tts``); a local ``model_path`` is used
+            as-is.
         loader: Override the loader (used by tests). Defaults to the vendored model.
 
     Returns:
@@ -113,15 +179,16 @@ def load_model(
     torch_dtype = resolve_dtype(dtype)
     attn = resolve_attn_implementation(attn_implementation)
     resolved_device = device or default_device()
+    resolved_path = ensure_model(model_path, resolve_model_dir(model_dir))
 
-    key = (model_path, dtype, attn, resolved_device)
+    key = (resolved_path, dtype, attn, resolved_device)
     with _CACHE_LOCK:
         cached = _MODEL_CACHE.get(key)
         if cached is not None:
             return cached
 
         load = loader or _default_loader
-        model = load(model_path, device_map=resolved_device, dtype=torch_dtype, attn_implementation=attn)
+        model = load(resolved_path, device_map=resolved_device, dtype=torch_dtype, attn_implementation=attn)
         _MODEL_CACHE[key] = model
         return model
 

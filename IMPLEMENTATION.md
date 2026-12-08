@@ -3,12 +3,12 @@
 This document is the written plan for the node pack, kept in sync with the work
 as it landed.
 
-> **Status: Tasks 1–7 complete; Task 8 open.** Tasks 1–7 are implemented and
-> committed. Task 7 fixed the runtime bug a real generation run exposed (see
-> "Open issue" below), and a real generation now succeeds. Task 8 moves the model
-> storage location. The verification line under each task is what was actually
-> run. See the "Outcome" section at the end for the final state, the bugs found
-> during implementation, and the known limitations.
+> **Status: Tasks 1–8 complete.** All tasks are implemented and committed. Task 7
+> fixed the runtime bug a real generation run exposed, and a real generation now
+> succeeds; Task 8 moved the model storage into InvokeAI's models directory. The
+> verification line under each task is what was actually run. See the "Outcome"
+> section at the end for the final state, the bugs found during implementation,
+> and the known limitations.
 
 ## Open issue (found by a real generation run)
 
@@ -251,7 +251,7 @@ import, with no third-party runtime dependency.
   non-empty 24 kHz audio. This is the check that was missing before.
 - **Commit:** `fix(vendor): re-vendor from qwen-tts-compat for the transformers-5 runtime fixes`
 
-### Task 8 — Store the model under InvokeAI's models directory — OPEN
+### Task 8 — Store the model under InvokeAI's models directory ✅
 
 The model currently downloads to the user's Hugging Face home cache
 (`~/.cache/huggingface/hub/models--Qwen--Qwen3-TTS-12Hz-1.7B-CustomVoice`), which
@@ -298,8 +298,7 @@ from InvokeAI's config (`context.config.get().models_path`, e.g.
 
 ## Outcome
 
-Tasks 1–6 are implemented, verified and committed — one commit per task. Tasks 7
-and 8 are open (see above).
+All eight tasks are implemented, verified and committed — one commit per task.
 
 | Task | Commit |
 | --- | --- |
@@ -309,15 +308,16 @@ and 8 are open (see above).
 | 4 — Node A | `feat(nodes): add Qwen3 TTS Custom Voice node` |
 | 5 — Node B | `feat(nodes): add LTX-2 audio-latent encode node` |
 | 6 — Wire-up | `docs: wire up node pack, document usage and installation` |
+| 7 — Re-vendor | `fix(vendor): re-vendor from qwen-tts-compat for the transformers-5 runtime fixes` |
+| 8 — Model storage | `feat(nodes): store the Qwen3-TTS model under InvokeAI's models directory` |
 
-`python -m pytest` reports **33 passed** inside the InvokeAI environment, and
-**18 passed, 15 skipped** outside it. The skips are the tests that need
-`invokeai`.
+Test suite: **42 passed** inside the InvokeAI environment, **27 passed / 16
+skipped** outside it. The skips are the tests that need `invokeai`.
 
-**What those tests do *not* cover: a real generation.** They verify registration,
-parameter passthrough, the encode node's output, model *construction*, and the
-workflow's shape — but not loading the weights and synthesizing audio. That gap
-is exactly where the runtime bug (see "Open issue") hid, and Task 7 closes it.
+**A real generation succeeds** (Task 7): 40.88 s of 24 kHz audio, peak amplitude
+0.959. That check — `tests/test_real_generation.py`, opt-in via
+`TTS_NODE_REAL_GENERATION=1` — is what caught the runtime bug the earlier tests
+missed, and it is now part of the suite.
 
 ### Bugs found and fixed during implementation
 
@@ -348,20 +348,21 @@ is exactly where the runtime bug (see "Open issue") hid, and Task 7 closes it.
 
 ### Known limitations
 
-- **Generation does not run yet** under Transformers 5.x — see "Open issue".
-  Task 7 fixes it.
-- The model is stored in the user's Hugging Face home cache, not InvokeAI's
-  models directory, so it is invisible to the model manager. Task 8 moves it.
 - The example workflow has **not** been validated against a live InvokeAI
   instance; its LTX-2 model fields ship blank because each install assigns its
   own internal model IDs.
-- The vendored code is a snapshot; re-sync manually when the fork or upstream
-  moves (Task 7 changes which tree is vendored).
+- The vendored code is a snapshot of `qwen-tts-compat` at `eeb92abb`; re-sync
+  manually when the fork or upstream moves.
 - `qwen-tts`'s runtime dependencies (librosa, soundfile; and torchaudio, sox,
-  einops, onnxruntime for the 25 Hz path) are listed in `requirements.txt` for
-  manual install — the Custom Node Manager does not install them.
+  einops, onnxruntime for the 25 Hz voice-clone path) are listed in
+  `requirements.txt` for manual install — the Custom Node Manager does not
+  install them.
 - Installing `requirements.txt` modifies the InvokeAI environment. `librosa` is
   pinned `<1` because librosa 1.x requires numpy>=2.1 while InvokeAI pins
   `numpy<2.0.0`; a bare `librosa` breaks InvokeAI. InvokeAI's launcher uses a
   uv-managed venv with no `pip`, so the install command is
   `VIRTUAL_ENV=/path/to/Invoke/.venv uv pip install -r requirements.txt`.
+- The model is downloaded into InvokeAI's models directory on first use, but it
+  is **not registered with InvokeAI's model manager** — it is a plain directory
+  under `<models_path>/qwen3-tts/`, not a managed model. A pre-existing copy in
+  the Hugging Face home cache is left alone and is not reused.
