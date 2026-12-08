@@ -79,8 +79,10 @@ It is auto-imported into the workflow library when the pack is installed.
 out to a C++ binary and reads the WAV back with the standard library. InvokeAI's
 Custom Node Manager clones the repository and that is enough.
 
-`requirements.txt` is kept because the Custom Node Manager looks for it, and it
-documents why it is empty. Running it is harmless but unnecessary.
+The pack deliberately ships **no `requirements.txt`**: InvokeAI shows a
+"Dependencies required" warning whenever a pack has one, and there is nothing to
+install. (pytest, needed only to run the test suite, is documented under
+[Development](#development).)
 
 ### What the pack downloads, and where
 
@@ -102,8 +104,14 @@ macOS are not supported yet.
 
 ## Development
 
+The test suite needs **pytest**, which InvokeAI ships only as a test extra
+(`pytest>6.0.0; extra == "test"`), so a normal install does not include it.
+Install it into InvokeAI's environment, then run the suite from the repository
+root:
+
 ```bash
-pytest                            # from the repository root
+VIRTUAL_ENV=/path/to/Invoke/.venv uv pip install pytest
+pytest
 ```
 
 Tests that need `invokeai` (the node tests) skip themselves outside the InvokeAI

@@ -174,6 +174,7 @@ patches are proven to work. **Resolved:** a real generation now succeeds —
 | 33 | **(Task 10)** A failed download **raises a clear error naming the URL and the target path** — no silent fallback. |
 | 34 | **(Task 10)** `model_dir` is **no longer an input**; the model location is fixed and only **shown to the user**, not configurable. |
 | 35 | **(Task 10)** Import-time provisioning is **non-fatal**: it attempts the download, logs a clear warning on failure, and only **raises when a node actually runs**. A slow or failed download must not block or break InvokeAI's startup. |
+| 36 | **(Task 10)** **`requirements.txt` is deleted**, not emptied: InvokeAI shows a "Dependencies required" warning whenever a pack has one, and the pack has no runtime Python dependency. `pytest`, needed only for the test suite, is documented under Development instead. |
 
 ## Repository layout
 
@@ -218,7 +219,6 @@ fork's tree.
 
 ```
 __init__.py                     # mandatory: imports both node classes; provisions the binary
-requirements.txt                # no TTS runtime deps (numpy/huggingface_hub/pytest only)
 README.md
 LICENSE                         # MIT
 NOTICE                          # third-party attributions (audio.cpp, Apache-2.0)
@@ -452,9 +452,12 @@ Python through transformers.
 1. **Stop touching InvokeAI's Python environment.** Today `requirements.txt`
    installs `librosa<1` and `soundfile` into InvokeAI's venv, and the vendored
    Qwen package brings a transformers-5 shim and a fork's patches. `audiocpp_cli`
-   is a standalone C++ binary with no Python dependency. `pytest` and
-   `huggingface_hub` are already present in InvokeAI's venv, so the pack needs no
-   new Python dependency at all.
+   is a standalone C++ binary with no Python dependency. `numpy` and
+   `huggingface_hub` are already present in InvokeAI's venv, and `pytest` — needed
+   only to run the test suite — is a test extra the developer installs once, so
+   the pack needs no Python dependency at all. `requirements.txt` was therefore
+   **deleted**: InvokeAI shows a "Dependencies required" warning whenever a pack
+   has one, and there is nothing for a user to install.
 2. **Use small GGUF models.** Q8_0 quants: 2.82 GB for the 1.7B CustomVoice,
    1.71 GB for the 0.6B.
 3. **Faster generation.** ggml-optimised C++ with quantised weights, against
@@ -732,6 +735,9 @@ are kept because they explain why that backend was replaced.
 
 - **Linux only.** The binary download supports Linux; Windows and macOS are not
   supported yet.
+- **Running the tests needs pytest installed by hand.** InvokeAI ships it only as
+  a test extra, so a normal install does not include it; the README's Development
+  section gives the command.
 - **The `gpu` backend is Vulkan, not CUDA.** The only Ubuntu CUDA asset is built
   for compute capabilities 75–90, which does not cover newer cards (an RTX 5070
   Ti is sm_120). The Vulkan build is architecture-independent and was verified

@@ -10,7 +10,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 REQUIRED_FILES = [
     "__init__.py",
-    "requirements.txt",
     "README.md",
     "NOTICE",
     "LICENSE",
