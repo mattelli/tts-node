@@ -41,7 +41,8 @@ also patches:
 - `position_ids` / cache-offset handling in the talker forward.
 
 **Conclusion: Option B (hand-rolled shim) was the wrong call, or at least badly
-executed.** Task 7 replaces it with the fork's proven patches.
+executed.** Task 7 replaces it by depending on `qwen-tts-compat`, whose patches
+are already proven to work; re-vendoring from the fork is kept as Plan B.
 
 ## Goals
 
@@ -101,39 +102,41 @@ executed.** Task 7 replaces it with the fork's proven patches.
 | 12 | Node accepts a HF repo id **or** a local dir; runtime download allowed. |
 | 13 | `gradio` dropped. |
 | 14 | Waveform handoff: a small custom `AudioField { tensor_name: str, sample_rate: int }` in the pack. |
-| 15 | **(Task 7)** Replace the hand-rolled shim with `qwen-tts-compat`, the fork that already carries the Transformers-5 runtime fixes. |
-| 16 | **(Task 8)** Store the model under InvokeAI's models directory (`<models_path>/qwen3-tts/`), not the user's HF home cache. |
+| 15 | **(Task 7)** Depend on `qwen-tts-compat` (the fork carrying the Transformers-5 runtime fixes), installed with `--no-deps`. Re-vendoring from the fork is **Plan B**. |
+| 16 | **(Task 8)** Store the model under InvokeAI's models directory (`<models_path>/qwen3-tts/`), not the user's HF home cache. Download is automatic on first run; the node exposes a `model_dir` input (default = InvokeAI's models folder); the existing HF-cache copy is left alone. |
 
 ## Repository layout
 
+The layout below is the **target** state (after Tasks 7 and 8). The `vendor/`
+tree is removed by Task 7.
+
 ```
 __init__.py                     # mandatory: imports both node classes
-requirements.txt                # transformers>=5.6,<6; accelerate>=1.12.0; librosa; torchaudio; soundfile; sox; onnxruntime; einops
+requirements.txt                # qwen-tts-compat (--no-deps); transformers>=5.6,<6; accelerate>=1.12.0; librosa<1; soundfile
 README.md
 LICENSE                         # MIT
-NOTICE                          # Apache-2.0 attribution for vendored Qwen code
+NOTICE                          # third-party attributions
 IMPLEMENTATION.md               # this file
 nodes/
   __init__.py
   audio_field.py                # custom AudioField
-  qwen3_tts_custom_voice.py     # Node A
+  qwen3_tts_custom_voice.py     # Node A (gains a model_dir input in Task 8)
   ltx2_encode_audio.py          # Node B
-vendor/
-  __init__.py
-  qwen_tts/                     # vendored upstream main (relative imports preserved)
-    core/_compat.py             # Transformers-5 shim
-    ...
 utils/
   __init__.py
   qwen_cache.py                 # module-level model cache + dtype/attn resolution
 tests/
   __init__.py
   test_scaffold.py
-  test_vendor_imports.py
+  test_vendor_imports.py        # retargeted at the installed qwen_tts (Task 7)
   test_qwen_cache.py
   test_qwen3_tts_node.py
   test_ltx2_encode_audio.py
 ```
+
+**Current state (Tasks 1–6):** as above, plus `vendor/__init__.py` and
+`vendor/qwen_tts/` (the vendored upstream tree with our `core/_compat.py` shim),
+which Task 7 removes.
 
 ## Tasks (one commit each)
 
@@ -184,7 +187,7 @@ instructions + license note; optional example workflow JSON.
 - **Verify:** import/schema test that both invocations register.
 - **Commit:** `docs: wire up node pack, document usage and installation`
 
-### Task 7 — Switch the vendored code to `qwen-tts-compat` — OPEN
+### Task 7 — Depend on `qwen-tts-compat` — OPEN
 
 Replace the hand-rolled `_compat.py` shim with the fork that already carries the
 Transformers-5 runtime fixes, so generation actually runs.
@@ -197,31 +200,46 @@ correction, and `position_ids`/cache-offset handling (see "Open issue").
 **Fork:** https://github.com/cezarc1/qwen-tts-compat (PyPI `qwen-tts-compat`,
 Apache-2.0, import package stays `qwen_tts`).
 
-**Approach — two options, to be decided before starting:**
+**Decision: option (b) — depend on `qwen-tts-compat`.** Delete `vendor/qwen_tts/`
+and add the fork to `requirements.txt`. Re-vendoring from the fork's patched tree
+is kept as **Plan B** if the dependency proves problematic.
 
-- **(a) Re-vendor from the fork's patched tree.** Keep the vendored architecture
-  (no runtime dependency on a third-party package), but replace our tree with the
-  fork's. Preserves the offline/no-extra-dependency property.
-- **(b) Depend on `qwen-tts-compat`.** Delete `vendor/qwen_tts/`, add
-  `qwen-tts-compat` to `requirements.txt`. Least code to maintain, but adds a
-  single-maintainer third-party dependency.
+**⚠️ Dependency caveat (verified by dry run).** The fork's metadata declares
+`librosa`, `torchaudio`, `sox`, `onnxruntime` and `einops` as **hard**
+dependencies, so a plain `uv pip install qwen-tts-compat` pulls
+`torchaudio==2.11.1` and `sox==1.5.0` into InvokeAI's environment. `torchaudio` is
+version-locked to torch (InvokeAI runs torch 2.13, torchaudio's latest is 2.11.1),
+so that is a mismatch we do not want. The fork's *code* does not need them for
+the 12 Hz path — it already imports the 25 Hz tokenizer lazily and its 12 Hz
+modeling imports none of them. So install it **without its dependency metadata**:
 
-**Work (assuming (a)):**
-- Fetch the fork at a pinned commit; replace `vendor/qwen_tts/`.
-- Re-apply the changes we still need: drop `cli/`/`__main__.py`; keep the 25 Hz
-  lazy import (Part B) so `torchaudio`/`sox`/`einops` stay optional; keep the
-  `MimiModel` read-only-attribute fix if the fork lacks it.
-- Update `vendor/qwen_tts/VENDORING.md` with the new provenance and the fork's
-  patch list.
-- Update `NOTICE` to credit the fork.
-- Re-check `requirements.txt` still resolves without touching InvokeAI's
-  numpy/torch.
+```bash
+VIRTUAL_ENV=/path/to/Invoke/.venv uv pip install --no-deps qwen-tts-compat
+```
 
-- **Verify:** (1) the existing test suite passes in the InvokeAI environment;
-  (2) **a real generation** — load the 1.7B model and call
-  `generate_custom_voice`, asserting non-empty 24 kHz audio. This is the check
-  that was missing before.
-- **Commit:** `fix(vendor): adopt qwen-tts-compat's transformers-5 runtime fixes`
+`requirements.txt` then lists the fork plus the dependencies we actually need
+(`librosa<1`, `soundfile`), with a comment explaining the `--no-deps` install and
+why. Verified: `uv pip install --dry-run --no-deps qwen-tts-compat` installs only
+the fork itself.
+
+**Work:**
+- Delete `vendor/qwen_tts/` (and `vendor/` if it becomes empty) and
+  `vendor/qwen_tts/VENDORING.md`.
+- Add `qwen-tts-compat` to `requirements.txt`, with the `--no-deps` note.
+- Update `utils/qwen_cache.py`'s lazy import from `..vendor.qwen_tts` to the
+  installed `qwen_tts`.
+- Update `NOTICE` (drop the vendored-code attribution; note the dependency).
+- Update `README.md`: the install command, and the compatibility section.
+- Update `tests/test_vendor_imports.py`: it currently imports `vendor.qwen_tts`
+  and loads `_compat.py` by path. Retarget it at the installed `qwen_tts`, and
+  drop the tests that only exercised our own shim.
+- Keep the `MimiModel` read-only-attribute fix only if the fork still needs it
+  (check; the fork's tree is the reference).
+
+- **Verify:** (1) the test suite passes in the InvokeAI environment; (2) **a real
+  generation** — load the 1.7B model and call `generate_custom_voice`, asserting
+  non-empty 24 kHz audio. This is the check that was missing before.
+- **Commit:** `fix(deps): depend on qwen-tts-compat for transformers-5 support`
 
 ### Task 8 — Store the model under InvokeAI's models directory — OPEN
 
@@ -234,25 +252,29 @@ under InvokeAI's models directory.
 from InvokeAI's config (`context.config.get().models_path`, e.g.
 `/home/max/Invoke/models`).
 
+**Decisions (settled):**
+- **Download is automatic on first run** — no separate manual step. The node
+  downloads the model the first time it is invoked.
+- **The node exposes a `model_dir` input** so the user can choose the location.
+  The **default is InvokeAI's models folder** (`<models_path>/qwen3-tts/`).
+- **The existing HF-cache copy is left alone** — do not delete it, and do not
+  document reclaiming the space.
+
 **Approach:**
-- Resolve the destination from `context.config.get().models_path` in the node,
+- Add a `model_dir` input (default empty = resolve at run time). When empty,
+  resolve `<models_path>/qwen3-tts/` from `context.config.get().models_path`,
   falling back to the HF cache when the config is unavailable.
-- Download with `huggingface_hub.snapshot_download(..., local_dir=<dest>)` (or
-  pass `cache_dir`/`local_dir` through `from_pretrained`) so the snapshot lands in
-  a plain directory rather than the content-addressed `blobs/` cache.
-- Keep `model_path` accepting a HF repo id **or** a local directory (decision 12):
-  an explicit local path still wins; only the default repo id is redirected.
-- Document the location in the README.
+- Download with `huggingface_hub.snapshot_download(..., local_dir=<dest>)` so the
+  snapshot lands in a plain directory rather than the content-addressed `blobs/`
+  cache, then load from that directory.
+- Keep `model_path` accepting a HF repo id **or** a local directory
+  (decision 12): an explicit local path still wins; only the default repo id is
+  redirected through `model_dir`.
+- Document the location and the `model_dir` input in the README.
 
-**Open questions to settle before starting:**
-- Should the download be a **manual step** (documented, explicit) or automatic on
-  first run?
-- Should the node expose a `model_dir` input so the user can choose the location?
-- What happens to the existing copy already in the HF cache — leave it, or
-  document how to reclaim the space?
-
-- **Verify:** a test asserting the resolved destination is under `models_path`,
-  plus (in the InvokeAI environment) a real download landing in that directory.
+- **Verify:** a test asserting the resolved destination is under `models_path`
+  (and that an explicit `model_dir` overrides it), plus — in the InvokeAI
+  environment — a real download landing in that directory.
 - **Commit:** `feat(nodes): store the Qwen3-TTS model under InvokeAI's models directory`
 
 ## Verification strategy
