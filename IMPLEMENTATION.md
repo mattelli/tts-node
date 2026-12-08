@@ -3,12 +3,13 @@
 This document is the written plan for the node pack, kept in sync with the work
 as it landed.
 
-> **Status: Tasks 1–8 complete.** All tasks are implemented and committed. Task 7
-> fixed the runtime bug a real generation run exposed, and a real generation now
-> succeeds; Task 8 moved the model storage into InvokeAI's models directory. The
-> verification line under each task is what was actually run. See the "Outcome"
-> section at the end for the final state, the bugs found during implementation,
-> and the known limitations.
+> **Status: Tasks 1–8 complete; Task 9 open.** Tasks 1–8 are implemented and
+> committed. Task 7 fixed the runtime bug a real generation run exposed, and a
+> real generation now succeeds; Task 8 moved the model storage into InvokeAI's
+> models directory. Task 9 adds a `device` input so the model can run on CPU and
+> stop competing with the generation models for VRAM. The verification line under
+> each task is what was actually run. See the "Outcome" section at the end for the
+> final state, the bugs found during implementation, and the known limitations.
 
 ## Open issue (found by a real generation run)
 
@@ -105,6 +106,7 @@ patches are proven to work. **Resolved:** a real generation now succeeds —
 | 14 | Waveform handoff: a small custom `AudioField { tensor_name: str, sample_rate: int }` in the pack. |
 | 15 | **(Task 7)** Re-vendor from `qwen-tts-compat` (the fork carrying the Transformers-5 runtime fixes), re-applying our lazy 25 Hz import. Depending on the fork was tried and rejected — it cannot be installed cleanly. |
 | 16 | **(Task 8)** Store the model under InvokeAI's models directory (`<models_path>/qwen3-tts/`), not the user's HF home cache. Download is automatic on first run; the node exposes a `model_dir` input (default = InvokeAI's models folder); the existing HF-cache copy is left alone. |
+| 17 | **(Task 9)** The node exposes a `device` input as a **dropdown of fixed choices** (`cpu`, `cuda:0`, `cuda:1`, …). The **default is `cpu`**, so the TTS model does not compete with the generation models for VRAM. |
 
 ## Repository layout
 
@@ -287,6 +289,57 @@ from InvokeAI's config (`context.config.get().models_path`, e.g.
   environment — a real download landing in that directory.
 - **Commit:** `feat(nodes): store the Qwen3-TTS model under InvokeAI's models directory`
 
+### Task 9 — Add a `device` input so the model can run on CPU — OPEN
+
+The node always loads the model onto the GPU. Measured: **4.62 GB** of VRAM for
+the 1.7B model, on a 16 GB card that also holds the LTX-2 stack (VAE, Gemma-4
+encoder and connectors ≈ 19 GB loaded, 10.2 GB in VRAM during a real run). The
+TTS model competes with the generation models for VRAM, and that is what caused
+an out-of-memory failure when a generation was attempted while InvokeAI was up.
+
+**Decision: the node exposes a `device` input, a dropdown of fixed choices, with
+`cpu` as the default.** CPU synthesis is slower but uses **0 GB VRAM**, which is
+the right default for a short one-shot synthesis on a card that is already busy.
+
+**Why this is not just wiring — a real bug blocks CPU.** Verified: the model
+loads on CPU (9.1 s, 0 GB VRAM) but generation fails with
+`probability tensor contains either inf, nan or element < 0`. The cause is that
+the RoPE `inv_freq` buffers come out as **NaN** under `device_map="cpu"`:
+
+```
+model.rotary_emb:                [2.08e-13, 0.0, 0.0, 0.0, 7.0e-45, 0.0]  any nan: True
+code_predictor.model.rotary_emb: [6.94e-14, 0.0, 0.0, 0.0, 7.0e-45, 0.0]  any nan: True
+```
+
+The fork's `_ensure_inv_freq()` guard is meant to catch exactly this, but it
+tests `not bool(torch.any(buf != 0).item())` — "is the buffer all zeros?". The
+buffer is **not** all zeros (it is denormal garbage with NaN mixed in), so the
+guard does not fire and the NaN reaches the logits. Repairing the two buffers by
+hand makes CPU generation succeed (120 960 samples at 24 kHz, peak 0.820), which
+confirms the diagnosis.
+
+**Work:**
+- **Fix `_ensure_inv_freq`** in the vendored tree: also treat a non-finite buffer
+  as needing recomputation (`not bool(torch.isfinite(buf).all())`), not only an
+  all-zero one. Record it in `VENDORING.md`.
+- **Add a `device` input** to Node A: a `Literal` dropdown of fixed choices
+  (`cpu`, `cuda:0`, `cuda:1`, …), default `cpu`. `qwen_cache.load_model()`
+  already takes a `device` argument, so this is mostly wiring; the cache key
+  already includes the device, so a CPU- and a GPU-loaded model coexist.
+- **Force `float32` when the device is CPU.** `torch.multinomial` does not
+  support bfloat16 on CPU, so a CPU load with the default `bfloat16` would fail
+  at sampling. Either force `float32` for CPU or reject `bfloat16`+CPU with a
+  named error.
+- **Document the trade-off** in the README: CPU uses no VRAM but is markedly
+  slower (a 64-token CPU synthesis took ~2 min against ~30 s on GPU for the full
+  test).
+
+- **Verify:** (1) unit tests for the device resolution and the CPU dtype rule;
+  (2) **a real CPU generation** — load on CPU and synthesize, asserting non-empty
+  24 kHz audio and 0 GB VRAM allocated; (3) **a real GPU generation** still
+  succeeds.
+- **Commit:** `feat(nodes): add a device input so the TTS model can run on CPU`
+
 ## Verification strategy
 
 - Unit tests run with **pytest inside the InvokeAI environment**, so
@@ -298,7 +351,8 @@ from InvokeAI's config (`context.config.get().models_path`, e.g.
 
 ## Outcome
 
-All eight tasks are implemented, verified and committed — one commit per task.
+Tasks 1–8 are implemented, verified and committed — one commit per task. Task 9
+is open (see above).
 
 | Task | Commit |
 | --- | --- |
@@ -348,6 +402,12 @@ missed, and it is now part of the suite.
 
 ### Known limitations
 
+- **The model loads onto the GPU and occupies ~4.62 GB of VRAM**, competing with
+  the generation models on a 16 GB card. Task 9 adds a `device` input (default
+  `cpu`) to avoid this.
+- **CPU generation is currently broken** — the RoPE `inv_freq` buffers come out
+  as NaN under `device_map="cpu"`, which the fork's `_ensure_inv_freq()` guard
+  does not catch. Task 9 fixes it.
 - The example workflow has **not** been validated against a live InvokeAI
   instance; its LTX-2 model fields ship blank because each install assigns its
   own internal model IDs.
